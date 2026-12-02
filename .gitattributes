@@ -1,0 +1,16 @@
+# Normalize text files to LF in the repository; Git converts to the platform's line endings on checkout.
+* text=auto
+
+*.cs      text diff=csharp
+*.csproj  text
+*.props   text
+*.targets text
+*.xml     text
+*.md      text
+*.vdf     text
+*.example text
+
+*.dll binary
+*.pdb binary
+*.png binary
+*.jpg binary

@@ -1,0 +1,49 @@
+root = true
+
+[*]
+charset = utf-8
+end_of_line = crlf
+indent_style = space
+indent_size = 4
+insert_final_newline = true
+trim_trailing_whitespace = true
+
+[*.{csproj,props,targets,xml}]
+indent_size = 2
+
+[*.md]
+trim_trailing_whitespace = false
+
+[*.{vdf,vdf.example}]
+indent_style = tab
+
+[*.cs]
+# Block bodies ({ ... }) for named functions; => only for lambdas.
+csharp_style_expression_bodied_methods = false:warning
+csharp_style_expression_bodied_constructors = false:warning
+csharp_style_expression_bodied_operators = false:warning
+csharp_style_expression_bodied_local_functions = false:warning
+csharp_prefer_braces = true:warning
+
+# Always write access modifiers (private, internal, ...) explicitly.
+dotnet_style_require_accessibility_modifiers = always:warning
+
+# System usings first.
+dotnet_sort_system_directives_first = true
+
+# Allman braces.
+csharp_new_line_before_open_brace = all
+csharp_new_line_before_else = true
+csharp_new_line_before_catch = true
+csharp_new_line_before_finally = true
+
+# The ":warning" suffixes above only affect IDEs. These make `dotnet build` report the same rules
+# (EnforceCodeStyleInBuild is on in Directory.Build.props).
+dotnet_diagnostic.IDE0011.severity = warning  # braces
+dotnet_diagnostic.IDE0021.severity = warning  # expression-bodied constructors
+dotnet_diagnostic.IDE0022.severity = warning  # expression-bodied methods
+dotnet_diagnostic.IDE0023.severity = warning  # expression-bodied conversion operators
+dotnet_diagnostic.IDE0024.severity = warning  # expression-bodied operators
+dotnet_diagnostic.IDE0061.severity = warning  # expression-bodied local functions
+dotnet_diagnostic.IDE0040.severity = warning  # accessibility modifiers
+dotnet_diagnostic.IDE0055.severity = warning  # formatting (indentation, brace placement, using order)

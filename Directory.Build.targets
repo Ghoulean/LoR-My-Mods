@@ -1,0 +1,8 @@
+<Project>
+  <!-- Nothing references Cecil's symbol readers or Rocks, so keep them out of the shipped Assemblies folder. -->
+  <Target Name="DropUnusedCecilAssemblies" AfterTargets="ResolveAssemblyReferences">
+    <ItemGroup>
+      <ReferenceCopyLocalPaths Remove="@(ReferenceCopyLocalPaths)" Condition="'%(Filename)' == 'Mono.Cecil.Mdb' Or '%(Filename)' == 'Mono.Cecil.Pdb' Or '%(Filename)' == 'Mono.Cecil.Rocks'" />
+    </ItemGroup>
+  </Target>
+</Project>

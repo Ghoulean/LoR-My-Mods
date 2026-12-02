@@ -1,0 +1,46 @@
+<Project>
+  <!-- Shared build settings for every mod. Each mod's Source/<Mod>.csproj only adds the extra game assemblies it needs. -->
+
+  <!-- Optional, untracked per-user overrides (for example GameDir). See AGENTS.md. -->
+  <Import Project="$(MSBuildThisFileDirectory)Directory.Build.user.props" Condition="Exists('$(MSBuildThisFileDirectory)Directory.Build.user.props')" />
+
+  <PropertyGroup>
+    <!-- Must be a .NET Framework target: the game's Mono has no netstandard.dll facade, so a netstandard
+         build fails with ReflectionTypeLoadException when the mod loader calls GetTypes(). -->
+    <TargetFramework>net472</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <!-- Build straight into the mod's Assemblies folder, which is what the game loads. -->
+    <OutputPath>..\Assemblies\</OutputPath>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <!-- Copies HarmonyX and its MonoMod/Cecil dependencies into Assemblies\ so each mod ships its own Harmony. -->
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <GenerateDependencyFile>false</GenerateDependencyFile>
+    <!-- Report .editorconfig style rules as build warnings, not only in the IDE. -->
+    <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+    <!-- Rewrite the repo path to /_/ in the PDB path the DLL records and in the PDB's source paths, so the
+         committed DLLs don't contain the builder's local folders (user name included). -->
+    <PathMap>$(MSBuildThisFileDirectory)=/_/</PathMap>
+    <!-- Default Steam install location. Override with a GameDir environment variable, -p:GameDir="...",
+         or Directory.Build.user.props. -->
+    <GameDir Condition="'$(GameDir)' == ''">C:\Program Files (x86)\Steam\steamapps\common\Library Of Ruina</GameDir>
+    <ManagedDir>$(GameDir)\LibraryOfRuina_Data\Managed</ManagedDir>
+  </PropertyGroup>
+
+  <!-- Game assemblies every mod uses. Private=false: they are loaded by the game, never shipped. -->
+  <ItemGroup>
+    <Reference Include="Assembly-CSharp">
+      <HintPath>$(ManagedDir)\Assembly-CSharp.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.CoreModule">
+      <HintPath>$(ManagedDir)\UnityEngine.CoreModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- HarmonyX 2.9.0 matches what other LoR mods (1FPL, Trio of the Head) already ship: same 0Harmony and MonoMod versions. -->
+    <PackageReference Include="HarmonyX" Version="2.9.0" />
+  </ItemGroup>
+</Project>
