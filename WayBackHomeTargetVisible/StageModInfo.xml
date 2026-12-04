@@ -4,7 +4,7 @@
   <Workshop>
     <ID>WayBackHomeTargetVisible</ID>
     <Title>WayBackHome Target Visible</Title>
-    <Description>Makes the Home abnormality page target buff icon visible in battle.</Description>
+    <Description>Shows Home's hidden tracker as a buff on each librarian</Description>
     <Tag />
     <PreviewImage />
   </Workshop>

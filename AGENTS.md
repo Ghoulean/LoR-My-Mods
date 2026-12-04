@@ -119,6 +119,9 @@ Git always matches the source. PDB files are git-ignored.
 
 1. Copy the mod folder to `<GameDir>\LibraryOfRuina_Data\Mods\<FolderName>\`. Only `StageModInfo.xml`,
    `Assemblies/`, any runtime resources (`Resource/`) and the preview image are needed.
+   `python install_mod.py <ModName> [--build] [--game-dir <path>]` does this: it builds if asked, finds the
+   game the same way the build does, installs under the folder name from `contentfolder` in the mod's
+   `workshop.vdf` if there is one, and replaces the deployed folder so stale files aren't uploaded.
 2. Start the game with the **"LOR With Mods"** launch option, and enable the mod in the in-game mod list.
 3. Read the log at `%USERPROFILE%\AppData\LocalLow\Project Moon\LibraryOfRuina\Player.log`. The previous
    session's log is `Player-prev.log`. Each mod prefixes its log lines with `[<ModName>]`.
