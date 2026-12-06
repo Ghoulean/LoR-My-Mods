@@ -3,7 +3,7 @@
 	"appid"		"1256670"
 	"publishedfileid"		"<Workshop item ID from the ?id= in its URL, or 0 to create a new item>"
 	"contentfolder"		"<Absolute path to the deployed mod folder, e.g. C:\\...\\Library Of Ruina\\LibraryOfRuina_Data\\Mods\\WayBackHomeTargetVisible>"
-	"previewfile"		"<Absolute path to this folder's preview.jpg>"
+	"previewfile"		"<Absolute path to this project's preview.jpg>"
 	"visibility"		"<0 public | 1 friends only | 2 private | 3 unlisted>"
 	"title"		"<Workshop title>"
 	"description"		"<Workshop description. Newlines inside the quotes are kept; BBCode works.>"

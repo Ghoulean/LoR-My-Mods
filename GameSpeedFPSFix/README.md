@@ -1,6 +1,10 @@
 # Game Speed FPS Fix
 
+Mod that makes Ruina's game speed run at a constant speed regardless of FPS.
+
 https://steamcommunity.com/sharedfiles/filedetails/?id=3848900515
+
+## How It Works
 
 Library of Ruina uses 2 strategies to make animation speed agnostic to FPS: update timers and coroutines. The premise of both is the same, just with different implementations: every frame, calculate the time elapsed from the previous frame and perform game/state updates accordingly.
 
@@ -31,8 +35,9 @@ However both implementations suffer from the same two bugs:
 1. Ruina doesn't track the amount of time that the frame update "overshot" and thus some animation states may linger slightly longer than intended. If you're familiar with Super Mario Bros's frame rule, it's essentially "missing the bus", except instead of Mario it's frames and instead of frames it's continuous time.
 2. Ruina's state transition code doesn't allow skipping multiple states in a single frame, dragging out fast animations for a long time.
 
-Thankfully, Ruina copy/pasted this code everywhere, so it's easy (for AI lol) to generalize a code fix. 
-The mod uses 3 strategies to patch this behavior:
+As a result, certain animations (most notably the dice rolling animations and the librarian movement engine) play noticeably slower at low framerates.
+
+Thankfully(?), Ruina copy/pasted the bugged code everywhere, so it's easy (for AI lol) to generalize a code fix. This mod uses 3 strategies to patch this behavior:
 
 1. Fix for bug 1 for update timers that changes `elapsed = 0f;` into `elapsed -= delayTime`
 2. Fix for coroutines that wraps the function around a runner that correctly keeps track of elapsed time and force-calls the function several times to fast-forward state transitions, fixing both bugs 1 and 2 for coroutines
