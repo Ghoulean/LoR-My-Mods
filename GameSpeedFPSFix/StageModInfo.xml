@@ -3,8 +3,8 @@
   <Version>1.2</Version>
   <Workshop>
     <ID>GameSpeedFpsFix</ID>
-    <Title>Game Speed FPS Fix</Title>
-    <Description>Fix low game speed due to low FPS</Description>
+    <Title>Animation Speed FPS Fix</Title>
+    <Description>Fix slow animation speed due to low FPS</Description>
     <Tag />
     <PreviewImage />
   </Workshop>

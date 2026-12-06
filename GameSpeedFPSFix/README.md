@@ -1,6 +1,6 @@
-# Game Speed FPS Fix
+# Animation Speed FPS Fix
 
-Mod that makes Ruina's game speed run at a constant speed regardless of FPS.
+Mod that makes Ruina's animation timings run at a constant speed regardless of FPS.
 
 https://steamcommunity.com/sharedfiles/filedetails/?id=3848900515
 
