@@ -128,6 +128,9 @@ Git always matches the source. PDB files are git-ignored.
 
 The game loads DLLs at startup, so restart it after every rebuild.
 
+For testing or playing through the Ruina MCP server (scripted launch, swapping in saves, the agent loop), see
+[AGENTIC_TESTING.md](AGENTIC_TESTING.md).
+
 ## Uploading to the Workshop
 
 Uploads use SteamCMD's `workshop_build_item`, driven by a small `.vdf` item file in each mod folder.

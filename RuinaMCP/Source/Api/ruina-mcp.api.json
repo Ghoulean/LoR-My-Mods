@@ -1,0 +1,3439 @@
+{
+    "$comment": "The RuinaMCP API: the server instructions and every tool's name, description, annotations and input schema, in the shape MCP's tools/list returns. Embedded in the DLL; handlers are bound by tool name in Game/Tools.cs and Game/GeneralTools.cs. Arguments are validated against inputSchema (and 'default' values filled in) before a handler runs. Text here describes the interface only: agents learn the game itself from the game.",
+    "instructions": "You are playing Library of Ruina through this server. This server only tells you how to see the game and give it input; learn how the game works the way a player does, from its tutorials, its on-screen text and trying things.\nStart with get_game_state: 'awaiting' says what kind of input the game is waiting for, 'hint' says which tools give it, 'tools_now' lists the tools that apply. awaiting=busy -> wait_for_input. awaiting=ui -> use the screen's own tools in tools_now when there are any ('popup' and 'title_menu' in the state have theirs; while 'overlay' names an open game window, only get_screen and click reach it). Otherwise get_screen lists every clickable element and the visible text; click(id) presses one; hover shows tooltips; back is right-click; escape is Esc. awaiting=story -> advance or skip_story. take_screenshot shows the screen when the lists aren't enough. Other awaiting values have their own tools, listed in tools_now.\nTools whose names start with get_ read information the game's screens show; the other tools act like the game's own buttons. Tool errors say what was refused and leave the game unchanged.",
+    "$comment_defs": "Shared schema pieces, referenced as {\"$ref\": \"#/$defs/name\"} and expanded when the file is loaded.",
+    "$defs": {
+        "die": {
+            "type": "object",
+            "description": "One die of a page.",
+            "properties": {
+                "type": {
+                    "type": "string",
+                    "description": "slash, penetrate, hit, guard or evasion; counter dice are prefixed 'counter_'."
+                },
+                "min": { "type": "integer" },
+                "max": { "type": "integer" },
+                "effect": { "type": "string", "description": "The die's own effect text, when it has one." }
+            },
+            "required": [ "type", "min", "max" ]
+        },
+        "page": {
+            "type": "object",
+            "description": "A combat page.",
+            "properties": {
+                "handle": { "type": "integer", "description": "Battle only: this copy's handle, for play_card." },
+                "id": { "type": "string", "description": "Combat page id." },
+                "name": { "type": "string" },
+                "cost": { "type": "integer", "description": "Light cost." },
+                "range": { "type": "string" },
+                "dice": { "type": "array", "items": { "$ref": "#/$defs/die" } },
+                "effect": { "type": "string", "description": "The page's effect text, when it has one." },
+                "emotion_level_required": { "type": "integer" },
+                "kind": { "type": "string", "description": "personal_ego or floor_ego, for E.G.O pages." },
+                "count": { "type": "integer", "description": "Copies, where a list merges repeats." },
+                "playable": { "type": "boolean", "description": "Hand pages while assigning: whether it can be played now." },
+                "target_ids": { "type": "array", "description": "Unit ids it can target now.", "items": { "type": "integer" } },
+                "cooling_down": { "type": "boolean", "description": "Floor E.G.O pages: true while cooling down." },
+                "markings": {
+                    "type": "array",
+                    "description": "Icons shown on the page's face (card bufs). Marks without text in the game (Keter's Realization's unused E.G.O mark, Locked Potential's) give only the icon id. No mark has a name in the game.",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "icon": { "type": "string", "description": "The icon's id." },
+                            "desc": {
+                                "type": "string",
+                                "description": "Only for marks with text; the game shows it on hover."
+                            },
+                            "stack": { "type": "integer", "description": "The number on the icon, when above 0." }
+                        }
+                    }
+                },
+                "index": { "type": "integer", "description": "Choice index, in battle.choice.options." }
+            }
+        },
+        "unit_ref": {
+            "type": [ "object", "null" ],
+            "description": "A battle unit.",
+            "properties": { "id": { "type": "integer" }, "name": { "type": "string" } }
+        },
+        "emotion_page": {
+            "type": "object",
+            "description": "An abnormality page.",
+            "properties": {
+                "name": { "type": "string" },
+                "abnormality": { "type": "string" },
+                "effect": { "type": "string" },
+                "flavor": { "type": "string" },
+                "type": { "type": "string", "description": "positive or negative." },
+                "applies_to": { "type": "string" },
+                "emotion_level": { "type": "integer" },
+                "index": { "type": "integer", "description": "Choice index, in battle.choice.options." },
+                "face": {
+                    "type": "integer",
+                    "description": "Today's Shy Look's page: its current face, 0 to 4 (0: -2 Power ... 4: +2 Power). It changes every second while pages are assigned; start_combat's combat_start_wait_for (LookOfTheDay) starts combat on a chosen face."
+                }
+            }
+        },
+        "status_effect": {
+            "type": "object",
+            "properties": { "name": { "type": "string" }, "stack": { "type": "integer" }, "desc": { "type": "string" } }
+        },
+        "resistances": {
+            "type": "object",
+            "description": "Resistance per damage type, for HP and stagger, as the screen words them.",
+            "properties": {
+                "slash": { "type": "object", "properties": { "hp": { "type": "string" }, "stagger": { "type": "string" } } },
+                "penetrate": { "type": "object", "properties": { "hp": { "type": "string" }, "stagger": { "type": "string" } } },
+                "hit": { "type": "object", "properties": { "hp": { "type": "string" }, "stagger": { "type": "string" } } }
+            }
+        },
+        "battle_unit": {
+            "type": "object",
+            "description": "A unit in battle. Dead units carry only id, name, slot and dead.",
+            "properties": {
+                "id": { "type": "integer", "description": "Unit id, for the battle tools." },
+                "name": { "type": "string" },
+                "slot": { "type": "integer" },
+                "dead": { "type": "boolean" },
+                "hp": { "type": "integer" },
+                "max_hp": { "type": "integer" },
+                "stagger": { "type": "integer" },
+                "max_stagger": { "type": "integer" },
+                "staggered": { "type": "boolean" },
+                "emotion_level": { "type": "integer" },
+                "emotion_coins": { "type": "integer" },
+                "emotion_coins_needed": { "type": "integer" },
+                "light_available": { "type": "integer", "description": "Librarians: lit light pips." },
+                "light_reserved": { "type": "integer", "description": "Librarians: pips held by pages already on dice." },
+                "light_max": { "type": "integer", "description": "Librarians: number of pips." },
+                "controllable": { "type": "boolean", "description": "Librarians: whether you control this unit." },
+                "hand_count": { "type": "integer", "description": "Enemies: pages in hand." },
+                "resistances": { "$ref": "#/$defs/resistances" },
+                "speed_dice": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "die": { "type": "integer" },
+                            "speed": { "type": [ "integer", "null" ], "description": "null until rolled." },
+                            "broken": { "type": "boolean" },
+                            "controllable": { "type": "boolean" },
+                            "page": {
+                                "type": "object",
+                                "description": "The page on this die (a page, plus its target). Hidden stages show only the name.",
+                                "properties": {
+                                    "target_id": { "type": "integer" },
+                                    "target_die": { "type": "integer" },
+                                    "clash": {
+                                        "type": "boolean",
+                                        "description": "Whether the target die's page aims back at this die."
+                                    },
+                                    "also_targets": {
+                                        "type": "array",
+                                        "items": {
+                                            "type": "object",
+                                            "properties": {
+                                                "target_id": { "type": "integer" },
+                                                "target_die": { "type": "integer" }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "status_effects": { "type": "array", "items": { "$ref": "#/$defs/status_effect" } },
+                "status_effects_next_scene": { "type": "array", "items": { "$ref": "#/$defs/status_effect" } },
+                "abnormality_pages": { "type": "array", "items": { "$ref": "#/$defs/emotion_page" } },
+                "passives": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": { "name": { "type": "string" }, "desc": { "type": "string" } }
+                    }
+                },
+                "face": {
+                    "type": "integer",
+                    "description": "Today's Shy Look (its battle and Hod's Realization): its current face, 0 to 4: 0 is the angry face at the right end of the board above it (its dice roll their maximum), 4 the grin at the left end (their minimum). While pages are assigned it changes about every half second in its abnormality battle, every second in the Realization; the face when combat starts counts. start_combat's combat_start_wait_for (ShyLookAbno) starts combat on a chosen face."
+                },
+                "hand": {
+                    "type": "array",
+                    "description": "Librarians: pages that can be played (hand, personal E.G.O).",
+                    "items": { "$ref": "#/$defs/page" }
+                }
+            },
+            "required": [ "id", "name", "dead" ]
+        },
+        "log_entry": {
+            "type": "object",
+            "description": "A combat log entry. Other fields depend on 'event'.",
+            "properties": {
+                "seq": { "type": "integer", "description": "Order across the whole log." },
+                "battle": { "type": "integer" },
+                "stage_id": { "type": [ "string", "null" ] },
+                "stage": { "type": [ "string", "null" ] },
+                "act": { "type": "integer" },
+                "scene": { "type": "integer" },
+                "event": {
+                    "type": "string",
+                    "description": "clash, one_sided, mass_attack, clash_dice, hit, hp_damage, stagger_damage or dialogue."
+                }
+            },
+            "required": [ "seq", "battle", "event" ]
+        },
+        "snapshot": {
+            "type": "object",
+            "description": "The game state, or with changes_only what changed in it.",
+            "properties": {
+                "scene": { "type": "string", "description": "battle, library, story, title, opening, video or loading." },
+                "awaiting": {
+                    "type": "string",
+                    "description": "What the game waits for: busy, ui, story, battle_over, roll_speed_dice, assign_cards, choose_emotion_card, choose_emotion_target or choose_floor_ego."
+                },
+                "hint": { "type": "string", "description": "Which tools give that input." },
+                "tools_now": { "type": "array", "description": "The tools that apply now.", "items": { "type": "string" } },
+                "timed_out": {
+                    "type": "boolean",
+                    "description": "wait_for_input only: the timeout passed before the game waited for input."
+                },
+                "popup": {
+                    "type": "object",
+                    "description": "The game's popup, while one is open.",
+                    "properties": {
+                        "text": { "type": "string" },
+                        "buttons": { "type": "array", "description": "For answer_popup.", "items": { "type": "string" } },
+                        "reward_pages": {
+                            "type": "array",
+                            "description": "Pages a reward popup shows.",
+                            "items": { "$ref": "#/$defs/page" }
+                        }
+                    }
+                },
+                "overlay": { "type": "string", "description": "The game window covering the screen, while one is open." },
+                "tutorial": {
+                    "type": "object",
+                    "description": "The game's first-time tutorial on screen, while one is.",
+                    "properties": {
+                        "panel": {
+                            "type": "string",
+                            "description": "A tutorial panel over the screen; continue_tutorial (a click on it) shows its next step."
+                        },
+                        "manual_page": {
+                            "type": "object",
+                            "description": "A manual page the game shows as a tutorial; continue_tutorial turns it.",
+                            "properties": {
+                                "topic": { "type": "string" },
+                                "title": { "type": "string" },
+                                "text": { "type": "string" },
+                                "tools": { "type": "array", "items": { "type": "string" } }
+                            }
+                        },
+                        "waiting_for": { "type": "string", "description": "What the battle tutorial waits for the player to do." },
+                        "hints": {
+                            "type": "array",
+                            "description": "The tutorial's text boxes on screen.",
+                            "items": {
+                                "type": "object",
+                                "properties": { "title": { "type": "string" }, "text": { "type": "string" } }
+                            }
+                        },
+                        "next": { "type": "string", "description": "What to do next." }
+                    }
+                },
+                "announcement": {
+                    "type": "object",
+                    "description": "A full-screen library announcement; advance moves it on.",
+                    "properties": {
+                        "kind": {
+                            "type": "string",
+                            "description": "floor_opened, floor_realization_level_up, abnormality_pages or library_level_up."
+                        },
+                        "texts": {
+                            "type": "array",
+                            "description": "What it shows, in order.",
+                            "items": { "type": "string" }
+                        },
+                        "pages": {
+                            "type": "array",
+                            "description": "abnormality_pages: the abnormality pages gained, as get_library's floor panel lists them.",
+                            "items": { "type": "object" }
+                        },
+                        "ego_pages": {
+                            "type": "array",
+                            "description": "abnormality_pages: the E.G.O pages, once the panel shows them.",
+                            "items": { "type": "object" }
+                        },
+                        "next": { "type": "string", "description": "What to do next." }
+                    }
+                },
+                "title_menu": {
+                    "type": "array",
+                    "description": "The title screen's buttons.",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "option": { "type": "string", "description": "For choose_title_option." },
+                            "label": { "type": "string" },
+                            "available": { "type": "boolean", "description": "false when the game greys the button out." }
+                        }
+                    }
+                },
+                "story": {
+                    "type": "object",
+                    "description": "The dialogue on screen.",
+                    "properties": {
+                        "speaker": { "type": "string" },
+                        "speaker_title": { "type": "string" },
+                        "text": { "type": "string" },
+                        "location": { "type": "string" },
+                        "still_typing": { "type": "boolean" },
+                        "auto": { "type": "boolean", "description": "The Auto button is on." },
+                        "fast_forward": { "type": "boolean", "description": "The fast-forward button is on." },
+                        "choices": {
+                            "type": "array",
+                            "description": "At a story branch: the choice buttons (choose_story_option).",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "index": { "type": "integer" },
+                                    "text": { "type": "string" },
+                                    "available": { "type": "boolean", "description": "false when greyed out." },
+                                    "condition": { "type": "string", "description": "What a greyed-out choice needs, as shown." }
+                                }
+                            }
+                        }
+                    }
+                },
+                "menu": {
+                    "type": "array",
+                    "description": "While the game menu is open: its buttons.",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "option": { "type": "string", "description": "For choose_menu_option." },
+                            "label": { "type": "string" }
+                        }
+                    }
+                },
+                "library": {
+                    "type": "object",
+                    "description": "Library screens.",
+                    "properties": {
+                        "screen": { "type": "string", "description": "The library screen open." },
+                        "selected_floor": { "type": "string" },
+                        "screen_hint": { "type": "string" },
+                        "open_librarian": {
+                            "type": "object",
+                            "description": "The librarian the open screen shows; the edit tools act on them.",
+                            "properties": {
+                                "floor": { "type": "string" },
+                                "slot": { "type": "integer" },
+                                "name": { "type": "string" }
+                            }
+                        },
+                        "editing": { "type": "string", "description": "combat_pages or key_page, while an editor is open." },
+                        "inventory_kinds": {
+                            "type": "array",
+                            "description": "The get_inventory kinds this screen shows.",
+                            "items": { "type": "string" }
+                        },
+                        "reception": {
+                            "type": "object",
+                            "description": "Reception setup.",
+                            "properties": {
+                                "stage_id": { "type": "string" },
+                                "name": { "type": "string" },
+                                "guests": {
+                                    "type": "array",
+                                    "items": {
+                                        "type": "object",
+                                        "properties": {
+                                            "index": { "type": "integer" },
+                                            "name": {
+                                                "type": "string",
+                                                "description": "'???' where the screen hides the guest."
+                                            },
+                                            "dead": { "type": "boolean" }
+                                        }
+                                    }
+                                },
+                                "act": { "type": "string", "description": "'current/total'." },
+                                "floors_allowed": { "type": "integer" },
+                                "acts": {
+                                    "type": "array",
+                                    "description": "The acts view's list: each act's librarian limit and whether it's done.",
+                                    "items": {
+                                        "type": "object",
+                                        "properties": {
+                                            "act": { "type": "integer" },
+                                            "librarians_allowed": { "type": "integer" },
+                                            "state": { "type": "string", "description": "cleared, current or upcoming." }
+                                        }
+                                    }
+                                },
+                                "floors": {
+                                    "type": "array",
+                                    "items": {
+                                        "type": "object",
+                                        "properties": {
+                                            "floor": { "type": "string" },
+                                            "state": { "type": "string" },
+                                            "selected": { "type": "boolean" }
+                                        }
+                                    }
+                                },
+                                "librarians": {
+                                    "type": "array",
+                                    "description": "Every librarian the screen shows, in its order, including those who can't take part.",
+                                    "items": {
+                                        "type": "object",
+                                        "properties": {
+                                            "slot": { "type": "integer" },
+                                            "name": { "type": "string" },
+                                            "selected": { "type": "boolean" },
+                                            "locked": { "type": "boolean", "description": "Padlocked: can't take part in this act (e.g. all but the patron librarian in some receptions)." },
+                                            "dead": { "type": "boolean", "description": "Fell earlier in this reception; can't take part." }
+                                        }
+                                    }
+                                },
+                                "librarians_selected": { "type": "string", "description": "'chosen/allowed'." },
+                                "librarians_note": { "type": "string" }
+                            }
+                        },
+                        "burn_list": {
+                            "type": "array",
+                            "description": "Book burning: the queued books.",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "id": { "type": "string" },
+                                    "name": { "type": "string" },
+                                    "count": { "type": "integer" }
+                                }
+                            }
+                        },
+                        "burn_result": {
+                            "type": "object",
+                            "description": "Book burning: the result screen, while it's open.",
+                            "properties": { "obtained": { "type": "array", "items": { "$ref": "#/$defs/burn_drop" } } }
+                        },
+                        "battle_result": { "$ref": "#/$defs/battle_result" }
+                    }
+                },
+                "battle": {
+                    "type": "object",
+                    "description": "In battle.",
+                    "properties": {
+                        "stage_id": { "type": "string" },
+                        "wave": { "type": "integer", "description": "The act, from 1." },
+                        "scene_number": { "type": "integer" },
+                        "phase": { "type": "string" },
+                        "quick_mode": { "type": "boolean" },
+                        "note": { "type": "string" },
+                        "time_left": {
+                            "type": "number",
+                            "description": "Seconds left on the clock shown while pages are assigned (The Price of Silence, the Time page); combat starts by itself at 0. -1: no clock."
+                        },
+                        "end_banner": {
+                            "type": "object",
+                            "description": "battle_over: what the waiting end banner says. Some wins show none.",
+                            "properties": {
+                                "kind": {
+                                    "type": "string",
+                                    "description": "final (the reception's Victory/Defeat) or floor (a wave or floor ends)."
+                                },
+                                "victory": { "type": "boolean" }
+                            }
+                        },
+                        "floor": {
+                            "type": "object",
+                            "properties": {
+                                "sephirah": { "type": "string" },
+                                "emotion_level": { "type": "integer" },
+                                "floor_ego_pages": { "type": "array", "items": { "$ref": "#/$defs/page" } }
+                            }
+                        },
+                        "choice": {
+                            "type": "object",
+                            "description": "The open pick.",
+                            "properties": {
+                                "kind": {
+                                    "type": "string",
+                                    "description": "abnormality_page, floor_ego_page or abnormality_page_target."
+                                },
+                                "options": {
+                                    "type": "array",
+                                    "items": {
+                                        "type": "object",
+                                        "description": "An abnormality page or a combat page, with 'index'."
+                                    }
+                                },
+                                "page": {
+                                    "type": [ "object", "null" ],
+                                    "description": "The abnormality page awaiting a target."
+                                },
+                                "valid_librarian_ids": { "type": "array", "items": { "type": "integer" } }
+                            }
+                        },
+                        "librarians": { "type": "array", "items": { "$ref": "#/$defs/battle_unit" } },
+                        "enemies": { "type": "array", "items": { "$ref": "#/$defs/battle_unit" } }
+                    }
+                },
+                "combat_log_since_last_state": {
+                    "type": "array",
+                    "description": "Combat log entries not returned before.",
+                    "items": { "$ref": "#/$defs/log_entry" }
+                },
+                "combat_log_note": { "type": "string" },
+                "changes": {
+                    "type": "object",
+                    "description": "changes_only: what changed since the last state returned, as a JSON Merge Patch (see the tool description)."
+                },
+                "unchanged": { "type": "boolean", "description": "changes_only: true when nothing changed." },
+                "full": {
+                    "type": "boolean",
+                    "description": "changes_only: true when this is the whole state (nothing to compare with)."
+                },
+                "note": { "type": "string" }
+            },
+            "required": [ "scene", "awaiting" ]
+        },
+        "battle_result": {
+            "type": "object",
+            "description": "The result screen.",
+            "properties": {
+                "won": { "type": "boolean" },
+                "invitation_books_lost": { "type": "array", "items": { "$ref": "#/$defs/named_count" } },
+                "reward_pages": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "type": { "type": "string", "description": "combat_page or key_page." },
+                            "name": { "type": "string" }
+                        }
+                    }
+                },
+                "books_obtained": { "type": "array", "items": { "$ref": "#/$defs/named_count" } },
+                "extra_books_obtained": { "type": "array", "items": { "$ref": "#/$defs/named_count" } },
+                "floors": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "floor": { "type": "string" },
+                            "librarians": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "name": { "type": "string" },
+                                        "fell": { "type": "boolean" },
+                                        "battle_symbols_gained": { "type": "array", "items": { "type": "string" } }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "required": [ "won" ]
+        },
+        "named_count": { "type": "object", "properties": { "name": { "type": "string" }, "count": { "type": "integer" } } },
+        "deck_page": {
+            "type": "object",
+            "description": "A combat page with its copies (all page fields).",
+            "properties": { "id": { "type": "string" }, "name": { "type": "string" }, "count": { "type": "integer" } }
+        },
+        "key_page": {
+            "type": "object",
+            "description": "A key page.",
+            "properties": {
+                "instance_id": { "type": "integer", "description": "This copy's id, for the key page tools." },
+                "id": { "type": "string" },
+                "name": { "type": "string" },
+                "rarity": { "type": "string" },
+                "hp": { "type": "integer" },
+                "stagger": { "type": "integer" },
+                "range": { "type": "string" },
+                "speed": { "type": "string", "description": "Speed die range." },
+                "speed_dice": { "type": "integer" },
+                "light_start": { "type": "integer" },
+                "light_max": { "type": "integer" },
+                "resistances": { "type": "object", "description": "hp and stagger resistance per damage type." },
+                "passives": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "name": { "type": "string" },
+                            "desc": { "type": "string" },
+                            "cost": { "type": "integer" },
+                            "received_from": { "type": "string" },
+                            "given_to": { "type": "string" }
+                        }
+                    }
+                },
+                "equipped_by": { "type": [ "string", "null" ] },
+                "bookmarked": { "type": "boolean" },
+                "stored_deck": {
+                    "type": "array",
+                    "description": "The deck kept on the page.",
+                    "items": { "$ref": "#/$defs/deck_page" }
+                }
+            }
+        },
+        "burn_drop": {
+            "type": "object",
+            "description": "A page obtained by burning.",
+            "properties": {
+                "type": { "type": "string", "description": "combat_page or key_page." },
+                "id": { "type": "string" },
+                "name": { "type": "string" },
+                "instance_id": { "type": "integer", "description": "Key pages: the new copy's id." },
+                "discarded_over_limit": { "type": "boolean" }
+            }
+        },
+        "battle_symbol": {
+            "type": "object",
+            "properties": {
+                "id": { "type": "integer" },
+                "slot": { "type": "string" },
+                "name": { "type": "string" },
+                "effect": { "type": "string" },
+                "hidden": { "type": "boolean" }
+            }
+        }
+    },
+    "tools": [
+        {
+            "name": "get_screen",
+            "description": "Everything you can click right now, and the text on screen. Each clickable element has an 'id' for click/hover/scroll/right_click, its label (the text on or inside it), its component and object name (often says what it does, e.g. 'StartButton'), and its rectangle in screen pixels (top-left origin), and, where it applies, 'checked' (toggles), 'slider' (value, min, max; set_value) or 'text_input' (the field's text; type_text). Only elements that a mouse click would actually reach are listed. Ids stay valid while the element exists.",
+            "annotations": { "readOnlyHint": true },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "include_texts": { "type": "boolean", "default": true, "description": "Also list visible text." }
+                },
+                "additionalProperties": false
+            },
+            "outputSchema": {
+                "type": "object",
+                "properties": {
+                    "width": { "type": "integer" },
+                    "height": { "type": "integer" },
+                    "coordinates": { "type": "string" },
+                    "clickable": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "id": { "type": "integer", "description": "For click, hover, scroll, right_click." },
+                                "label": { "type": [ "string", "null" ] },
+                                "component": { "type": "string" },
+                                "name": { "type": "string" },
+                                "x": { "type": "integer" },
+                                "y": { "type": "integer" },
+                                "w": { "type": "integer" },
+                                "h": { "type": "integer" },
+                                "disabled": { "type": "boolean" },
+                                "checked": { "type": "boolean" },
+                                "slider": {
+                                    "type": "object",
+                                    "properties": {
+                                        "value": { "type": "number" },
+                                        "min": { "type": "number" },
+                                        "max": { "type": "number" }
+                                    }
+                                },
+                                "text_input": { "type": [ "string", "null" ] }
+                            },
+                            "required": [ "id" ]
+                        }
+                    },
+                    "texts": {
+                        "type": "array",
+                        "description": "Visible text (include_texts).",
+                        "items": {
+                            "type": "object",
+                            "properties": { "text": { "type": "string" }, "x": { "type": "integer" }, "y": { "type": "integer" } }
+                        }
+                    }
+                },
+                "required": [ "clickable" ]
+            }
+        },
+        {
+            "name": "take_screenshot",
+            "description": "A JPEG of the game window, for when the JSON isn't enough (card art, where things are, unexpected screens). Coordinates in get_screen match this image scaled to the screen size.",
+            "annotations": { "readOnlyHint": true },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "max_width": {
+                        "type": "integer",
+                        "default": 1280,
+                        "minimum": 320,
+                        "maximum": 1920,
+                        "description": "Width to scale down to, in pixels."
+                    }
+                },
+                "additionalProperties": false
+            }
+        },
+        {
+            "name": "click",
+            "description": "Left-click a get_screen element by id, exactly as a mouse click would (hover, press, release, click). Screens often change afterwards: call wait_for_input, then get_screen again.",
+            "annotations": { "readOnlyHint": false },
+            "inputSchema": {
+                "type": "object",
+                "properties": { "id": { "type": "integer", "description": "Element id from get_screen." } },
+                "required": [ "id" ],
+                "additionalProperties": false
+            },
+            "outputSchema": {
+                "type": "object",
+                "properties": {
+                    "clicked": { "type": "string", "description": "The element pressed." },
+                    "label": { "type": [ "string", "null" ] }
+                }
+            }
+        },
+        {
+            "name": "click_at",
+            "description": "Left-click a screen position (pixels, top-left origin, same as get_screen). Use only when the target isn't listed by get_screen; the result says what was hit.",
+            "annotations": { "readOnlyHint": false },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "x": { "type": "integer", "description": "Pixels from the left." },
+                    "y": { "type": "integer", "description": "Pixels from the top." }
+                },
+                "required": [ "x", "y" ],
+                "additionalProperties": false
+            },
+            "outputSchema": {
+                "type": "object",
+                "properties": {
+                    "clicked": { "type": "string", "description": "The element pressed." },
+                    "label": { "type": [ "string", "null" ] }
+                }
+            }
+        },
+        {
+            "name": "hover",
+            "description": "Move the mouse over an element. Some screens show details only on hover: hover, then get_screen to read them.",
+            "annotations": { "readOnlyHint": false },
+            "inputSchema": {
+                "type": "object",
+                "properties": { "id": { "type": "integer", "description": "Element id from get_screen." } },
+                "required": [ "id" ],
+                "additionalProperties": false
+            },
+            "outputSchema": {
+                "type": "object",
+                "properties": { "ok": { "type": "boolean", "description": "True when the action was carried out." } }
+            }
+        },
+        {
+            "name": "select_librarian",
+            "description": "Clicks a librarian in the librarian list on the right of the library's librarian screens and reception setup: that librarian becomes 'open_librarian', and the key page and combat page screens switch to them.",
+            "annotations": { "readOnlyHint": false, "idempotentHint": true },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "slot": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "description": "The librarian's slot on the floor the screen shows."
+                    }
+                },
+                "required": [ "slot" ],
+                "additionalProperties": false
+            },
+            "outputSchema": {
+                "type": "object",
+                "properties": {
+                    "ok": { "type": "boolean", "description": "True when the action was carried out." },
+                    "selected": { "type": "string" },
+                    "screen": { "type": "string" }
+                }
+            }
+        },
+        {
+            "name": "set_reception_view",
+            "description": "Reception setup: switches the center panel between the floor view and the list of acts, as its two buttons do.",
+            "annotations": { "readOnlyHint": false, "idempotentHint": true },
+            "inputSchema": {
+                "type": "object",
+                "properties": { "view": { "type": "string", "enum": [ "floor", "acts" ] } },
+                "required": [ "view" ],
+                "additionalProperties": false
+            },
+            "outputSchema": {
+                "type": "object",
+                "properties": {
+                    "ok": { "type": "boolean", "description": "True when the action was carried out." },
+                    "view": { "type": "string", "description": "floor or acts." }
+                }
+            }
+        },
+        {
+            "name": "open_reception_editor",
+            "description": "Reception setup: opens the edit panel on the selected librarian's key page or combat pages (as clicking that part of their panel does), switches its tab, or closes it.",
+            "annotations": { "readOnlyHint": false, "idempotentHint": true },
+            "inputSchema": {
+                "type": "object",
+                "properties": { "tab": { "type": "string", "enum": [ "key_page", "combat_pages", "close" ] } },
+                "required": [ "tab" ],
+                "additionalProperties": false
+            },
+            "outputSchema": {
+                "type": "object",
+                "properties": {
+                    "ok": { "type": "boolean", "description": "True when the action was carried out." },
+                    "editor": { "type": "string" },
+                    "librarian": { "type": "string" },
+                    "next": { "type": "string", "description": "What to do next." }
+                }
+            }
+        },
+        {
+            "name": "open_manual",
+            "description": "F1: opens the game manual (not on the title screen) and lists its topics, as get_manual does.",
+            "annotations": { "readOnlyHint": false, "idempotentHint": true },
+            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
+            "outputSchema": {
+                "type": "object",
+                "properties": {
+                    "manual": {
+                        "type": "array",
+                        "items": { "type": "object", "description": "A topic with its sections and pages ('topic' ids)." }
+                    },
+                    "next": { "type": "string", "description": "What to do next." },
+                    "penalty": { "type": "string", "description": "The Price of Silence's penalty for F1, when it applied." }
+                }
+            }
+        },
+        {
+            "name": "close_manual",
+            "description": "Closes the game manual.",
+            "annotations": { "readOnlyHint": false, "idempotentHint": true },
+            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
+            "outputSchema": {
+                "type": "object",
+                "properties": { "ok": { "type": "boolean", "description": "True when the action was carried out." } }
+            }
+        },
+        {
+            "name": "get_manual",
+            "description": "The open game manual. Without a topic: the topics it lists (sections and their pages, each with a 'topic' id). With a topic: that page's text.",
+            "annotations": { "readOnlyHint": true },
+            "inputSchema": {
+                "type": "object",
+                "properties": { "topic": { "type": "string", "minLength": 1, "description": "A page's 'topic', e.g. '2.1.3'." } },
+                "additionalProperties": false
+            },
+            "outputSchema": {
+                "type": "object",
+                "properties": {
+                    "manual": {
+                        "type": "array",
+                        "description": "Without a topic: the topics shown.",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "title": { "type": "string" },
+                                "sections": {
+                                    "type": "array",
+                                    "items": {
+                                        "type": "object",
+                                        "properties": {
+                                            "title": { "type": "string" },
+                                            "pages": {
+                                                "type": "array",
+                                                "items": {
+                                                    "type": "object",
+                                                    "properties": {
+                                                        "topic": { "type": "string", "description": "For get_manual." },
+                                                        "title": { "type": "string" },
+                                                        "tools": { "type": "array", "items": { "type": "string" } }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "topic": { "type": "string" },
+                    "title": { "type": "string" },
+                    "text": { "type": "string", "description": "With a topic: the page's text." },
+                    "tools": {
+                        "type": "array",
+                        "description": "The tools that act on what the topic explains.",
+                        "items": { "type": "string" }
+                    },
+                    "showing": {
+                        "type": [ "object", "null" ],
+                        "description": "Without a topic while the game shows a tutorial page: that page.",
+                        "properties": {
+                            "topic": { "type": "string" },
+                            "title": { "type": "string" },
+                            "text": { "type": "string" },
+                            "tools": { "type": "array", "items": { "type": "string" } }
+                        }
+                    },
+                    "next": { "type": "string", "description": "What to do next." }
+                }
+            }
+        },
+        {
+            "name": "set_value",
+            "description": "Sets a slider (an element get_screen lists with 'slider') to a value in its min..max range, as dragging it does.",
+            "annotations": { "readOnlyHint": false },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": "integer", "description": "Element id from get_screen." },
+                    "value": { "type": "number" }
+                },
+                "required": [ "id", "value" ],
+                "additionalProperties": false
+            },
+            "outputSchema": {
+                "type": "object",
+                "properties": {
+                    "label": { "type": [ "string", "null" ] },
+                    "value": { "type": "number", "description": "The slider's value now." }
+                }
+            }
+        },
+        {
+            "name": "type_text",
+            "description": "Replaces the text of a text field (an element get_screen lists with 'text_input'), as typing into it does. submit=true also presses Enter.",
+            "annotations": { "readOnlyHint": false },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": "integer", "description": "Element id from get_screen." },
+                    "text": { "type": "string", "description": "The new text; empty clears the field." },
+                    "submit": { "type": "boolean" }
+                },
+                "required": [ "id", "text" ],
+                "additionalProperties": false
+            },
+            "outputSchema": {
+                "type": "object",
+                "properties": {
+                    "label": { "type": [ "string", "null" ] },
+                    "text": { "type": "string", "description": "The field's text now." }
+                }
+            }
+        },
+        {
+            "name": "scroll",
+            "description": "Scroll the mouse wheel over an element (lists of pages, books, key pages).",
+            "annotations": { "readOnlyHint": false },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": "integer", "description": "Element id from get_screen (anything inside the list)." },
+                    "amount": {
+                        "type": "number",
+                        "default": -3,
+                        "description": "Wheel steps: positive scrolls up, negative down."
+                    }
+                },
+                "required": [ "id" ],
+                "additionalProperties": false
+            },
+            "outputSchema": {
+                "type": "object",
+                "properties": { "ok": { "type": "boolean", "description": "True when the action was carried out." } }
+            }
+        },
+        {
+            "name": "advance",
+            "description": "'Click to continue': the next line of dialogue (or finish the line being typed), close an end-of-battle banner, skip an animation or movie that a click skips, or move on a library announcement (a floor opened, a Realization level up, the abnormality pages gained; see 'announcement' in the state).",
+            "annotations": { "readOnlyHint": false },
+            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
+            "outputSchema": {
+                "type": "object",
+                "properties": { "result": { "type": "string", "description": "What happened." } },
+                "required": [ "result" ]
+            }
+        },
+        {
+            "name": "continue_tutorial",
+            "description": "The game's first-time tutorials: a click on the tutorial panel over the screen (its next step) or on a manual page the game shows as a tutorial (the next page, or the end). 'tutorial' in the state says what's on screen; when the battle tutorial waits for the player to act instead (click a speed die, a page, the abnormality), it says what, and this tool refuses.",
+            "annotations": { "readOnlyHint": false },
+            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
+            "outputSchema": {
+                "type": "object",
+                "properties": {
+                    "ok": { "type": "boolean", "description": "True when the action was carried out." },
+                    "tutorial": {
+                        "type": [ "object", "null" ],
+                        "description": "The tutorial after the click (as in the state), or null."
+                    }
+                }
+            }
+        },
+        {
+            "name": "skip_story",
+            "description": "Skip the rest of the current story scene (the game's skip button).",
+            "annotations": { "readOnlyHint": false },
+            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
+            "outputSchema": {
+                "type": "object",
+                "properties": { "result": { "type": "string", "description": "What happened." } },
+                "required": [ "result" ]
+            }
+        },
+        {
+            "name": "back",
+            "description": "Right-click on empty space: go back / close the current library panel.",
+            "annotations": { "readOnlyHint": false },
+            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
+            "outputSchema": {
+                "type": "object",
+                "properties": { "result": { "type": "string", "description": "What happened." } },
+                "required": [ "result" ]
+            }
+        },
+        {
+            "name": "right_click",
+            "description": "Right-click an element. In the library this removes the item under the cursor (e.g. a book placed on the invitation table) or goes back.",
+            "annotations": { "readOnlyHint": false },
+            "inputSchema": {
+                "type": "object",
+                "properties": { "id": { "type": "integer", "description": "Element id from get_screen." } },
+                "required": [ "id" ],
+                "additionalProperties": false
+            },
+            "outputSchema": {
+                "type": "object",
+                "properties": { "result": { "type": "string", "description": "What happened." } },
+                "required": [ "result" ]
+            }
+        },
+        {
+            "name": "escape",
+            "description": "Press Escape: closes the top popup, or opens/closes the options menu.",
+            "annotations": { "readOnlyHint": false },
+            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
+            "outputSchema": {
+                "type": "object",
+                "properties": {
+                    "result": { "type": "string", "description": "What happened." },
+                    "penalty": { "type": "string", "description": "The Price of Silence's penalty for Esc, when it applied." }
+                },
+                "required": [ "result" ]
+            }
+        },
+        {
+            "name": "get_library",
+            "description": "What the library's main screens show. The top-left banner (the chapter's title and the library level gauge) while it is drawn. On the floor overview: the tower of floors, each with the icon it shows (open, level_up_ready, story_available; floors not yet open are unnamed). With a floor selected: the tower, plus that floor's panel (level, level-up quests and progress, abnormality pages by the level that unlocked them, E.G.O pages) and its librarian list (slot, name, patron, locked). On a librarian's screen: the librarian list only. Key pages and decks are read with get_librarian; owned books with get_inventory kind=books.",
+            "annotations": { "readOnlyHint": true },
+            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
+            "outputSchema": {
+                "type": "object",
+                "properties": {
+                    "screen": { "type": "string" },
+                    "banner": {
+                        "type": [ "object", "null" ],
+                        "description": "The top-left banner.",
+                        "properties": { "title": { "type": "string" }, "level": { "type": "string" } }
+                    },
+                    "floors": {
+                        "type": "array",
+                        "description": "The tower of floors.",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "floor": { "type": "string" },
+                                "state": { "type": "string" },
+                                "selected": { "type": "boolean" }
+                            }
+                        }
+                    },
+                    "selected_floor": {
+                        "type": [ "object", "null" ],
+                        "properties": {
+                            "floor": { "type": "string" },
+                            "level": { "type": "integer" },
+                            "level_up_quests": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "task": { "type": "string" },
+                                        "progress": { "type": "string" },
+                                        "done": { "type": "boolean" }
+                                    }
+                                }
+                            },
+                            "abnormality_pages": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "unlocked_at_level": { "type": "integer" },
+                                        "pages": { "type": "array", "items": { "$ref": "#/$defs/emotion_page" } }
+                                    }
+                                }
+                            },
+                            "ego_pages": { "type": "array", "items": { "$ref": "#/$defs/page" } }
+                        }
+                    },
+                    "librarians": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "slot": { "type": "integer" },
+                                "name": { "type": "string" },
+                                "patron": { "type": "boolean" },
+                                "locked": { "type": "boolean" },
+                                "selected": { "type": "boolean" }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        {
+            "name": "get_librarian",
+            "description": "One librarian in full: key page (HP, stagger, speed, light, resistances, passives with their attribution cost), deck and equipped battle symbols, as selecting them in the on-screen librarian list shows. Works on screens with a librarian list (a librarian's screen, their key page or combat page screen, reception setup), for the librarians that list shows: the selected floor's, or in reception setup the floor being set up. Locked librarians can't be selected.",
+            "annotations": { "readOnlyHint": true },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "floor": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "Floor name, as get_library or library.open_librarian give it, e.g. Malkuth."
+                    },
+                    "slot": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "description": "Librarian slot on that floor (0 = the patron librarian)."
+                    }
+                },
+                "required": [ "floor", "slot" ],
+                "additionalProperties": false
+            },
+            "outputSchema": {
+                "type": "object",
+                "properties": {
+                    "floor": { "type": "string" },
+                    "slot": { "type": "integer" },
+                    "name": { "type": "string" },
+                    "is_sephirah": { "type": "boolean" },
+                    "key_page": { "type": [ "object", "null" ], "description": "The key page worn (see get_key_page)." },
+                    "deck_size": { "type": "string", "description": "'pages/size'." },
+                    "deck": { "type": "array", "items": { "$ref": "#/$defs/deck_page" } },
+                    "battle_symbols": { "type": "array", "items": { "$ref": "#/$defs/battle_symbol" } },
+                    "stance_deck": { "type": "string" },
+                    "stance_decks": { "type": "object" },
+                    "stance_note": { "type": "string" }
+                },
+                "required": [ "floor", "slot", "name", "deck" ]
+            }
+        },
+        {
+            "name": "get_inventory",
+            "description": "Owned items not in use: combat_pages (unequipped copies), key_pages (all, with who has them equipped, whether bookmarked, and 'attribution': received passives, as the Enhanced Pages filter shows, or given ones, as Attributed Key Pages shows) or books. Each kind works only on the screen that lists it: combat_pages in a deck editor, key_pages in a key page editor, books on the Invitation and book burning screens. library.inventory_kinds in get_game_state lists the kinds open now.",
+            "annotations": { "readOnlyHint": true },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "kind": {
+                        "type": "string",
+                        "enum": [ "combat_pages", "key_pages", "books" ],
+                        "description": "Which inventory to list."
+                    },
+                    "search": {
+                        "type": "string",
+                        "description": "Only names containing this text; case, accents and apostrophe style are ignored."
+                    },
+                    "listed_only": {
+                        "type": "boolean",
+                        "default": false,
+                        "description": "key_pages: just the key page list's centre pages, in its order, with set_key_page_filters applied. combat_pages: just the pages the page list shows, in its order, with its filters (set_page_filters) applied. The list leaves out exclusive pages the key page can't use and puts pages of the wrong range (melee or ranged) last."
+                    }
+                },
+                "required": [ "kind" ],
+                "additionalProperties": false
+            },
+            "outputSchema": {
+                "type": "object",
+                "properties": {
+                    "kind": { "type": "string" },
+                    "count": { "type": "integer" },
+                    "items": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "instance_id": { "type": "integer" },
+                                "id": { "type": "string" },
+                                "name": { "type": "string" },
+                                "rarity": { "type": "string" },
+                                "owned_unequipped": {
+                                    "type": [ "integer", "string" ],
+                                    "description": "A number, '99+' or 'unlimited'."
+                                },
+                                "equipped_by": { "type": [ "string", "null" ] },
+                                "bookmarked": { "type": "boolean" },
+                                "attribution": {
+                                    "type": "string",
+                                    "description": "'received' (has passives from other key pages; the list's Enhanced Pages filter) or 'given' (gave its passives; Attributed Key Pages)."
+                                },
+                                "exclusive": { "type": "boolean" },
+                                "in_deck": { "type": "integer" },
+                                "deck_limit": { "type": "integer" },
+                                "fits_current_key_page": { "type": "boolean" },
+                                "count": { "type": "integer" },
+                                "chapter": { "type": "integer" },
+                                "blocked_by_floor": {
+                                    "type": "string",
+                                    "description": "During the Reverberation Ensemble: the floor whose emblem covers this key page's card (a page its won battle uses). The card doesn't respond to clicks, so the tools that press its buttons refuse it."
+                                }
+                            }
+                        }
+                    }
+                },
+                "required": [ "kind", "count", "items" ]
+            }
+        },
+        {
+            "name": "set_key_page_filters",
+            "description": "The key page screen's list views, set through its own controls (the librarian's Key Page tab or the reception setup's key page editor): the centre list's tabs (view: all = Full View, enhanced = Enhanced Pages, with received passives; attributed = Attributed Key Pages, which gave passives away), its chapter filter, and the left list's My Favorites / Equipped Page buttons. Arguments left out stay as they are; with none it only reads. Returns the views, how many pages the centre list shows, and the left list's pages; get_inventory kind=key_pages listed_only=true lists the centre list's pages in its order. These only change what the screen shows: equip_key_page and get_key_page take any key page.",
+            "annotations": { "readOnlyHint": false, "idempotentHint": true },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "view": {
+                        "type": "string",
+                        "enum": [ "all", "enhanced", "attributed" ],
+                        "description": "The centre list's tab."
+                    },
+                    "chapter": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 7,
+                        "description": "The one chapter to show (1-7, as far as the game has reached); 0 shows all."
+                    },
+                    "left_list": {
+                        "type": "string",
+                        "enum": [ "favorites", "equipped" ],
+                        "description": "The left list: bookmarked pages (My Favorites) or pages someone wears (Equipped Page)."
+                    }
+                },
+                "additionalProperties": false
+            },
+            "outputSchema": {
+                "type": "object",
+                "properties": {
+                    "view": { "type": "string" },
+                    "chapter": { "type": [ "integer", "null" ] },
+                    "listed": { "type": "integer" },
+                    "left_list": { "type": "string" },
+                    "left_pages": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": { "instance_id": { "type": "integer" }, "name": { "type": "string" } }
+                        }
+                    },
+                    "next": { "type": "string" }
+                },
+                "required": [ "view", "chapter", "listed", "left_list" ]
+            }
+        },
+        {
+            "name": "set_attribution_filters",
+            "description": "The Passive Attribution window's book list filters, set through its own controls: the chapter filter and the detail filter popup (key page name search, passive search over names and effect text, passive cost buttons, passive keywords). Chapter and key page search pick books; the passive filters pick passives, and a book stays listed when any of its passives does. Arguments left out stay as they are; clear=true resets all first; with none it only reads. Returns the filters, the cost and keyword options by their on-screen names, and how many books the list shows; get_passive_attribution lists them.",
+            "annotations": { "readOnlyHint": false, "idempotentHint": true },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "clear": {
+                        "type": "boolean",
+                        "default": false,
+                        "description": "Reset every filter before applying the others."
+                    },
+                    "chapter": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 7,
+                        "description": "The one chapter to show (1-7, as far as the game has reached); 0 shows all."
+                    },
+                    "key_page_search": { "type": "string", "description": "Key page name text; empty clears it." },
+                    "passive_search": { "type": "string", "description": "Passive name or effect text; empty clears it." },
+                    "costs": {
+                        "type": "array",
+                        "items": { "type": [ "integer", "string" ] },
+                        "description": "Passive cost buttons to turn on, e.g. [1, 2] or ['4+']. [] turns them off."
+                    },
+                    "keywords": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "Passive keyword toggles, by the names in 'options'. [] turns them off."
+                    }
+                },
+                "additionalProperties": false
+            },
+            "outputSchema": {
+                "type": "object",
+                "properties": {
+                    "chapter": { "type": [ "integer", "null" ] },
+                    "key_page_search": { "type": "string" },
+                    "passive_search": { "type": "string" },
+                    "costs": { "type": "array", "items": { "type": "string" } },
+                    "keywords": { "type": "array", "items": { "type": "string" } },
+                    "options": {
+                        "type": "object",
+                        "properties": {
+                            "costs": { "type": "array", "items": { "type": "string" } },
+                            "keywords": { "type": "array", "items": { "type": "string" } }
+                        }
+                    },
+                    "listed": { "type": "integer" },
+                    "next": { "type": "string" },
+                    "note": { "type": "string" }
+                },
+                "required": [ "chapter", "key_page_search", "passive_search", "costs", "keywords", "listed" ]
+            }
+        },
+        {
+            "name": "set_page_filters",
+            "description": "The deck editor's page list filters, set through the screen's own controls: the search box, the cost buttons, the chapter filter and the Advanced popup's groups (rarity, die types, status keywords, ability keywords, dice count). Each argument given replaces that filter; ones left out stay as they are; clear=true resets all first; with no arguments it only reads them. Changes are refused while the Advanced popup is open (its toggles hold picks not yet confirmed). Returns the filters now on, every option each group offers (by the names the screen shows) and how many pages the list shows; get_inventory kind=combat_pages listed_only=true lists them.",
+            "annotations": { "readOnlyHint": false, "idempotentHint": true },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "clear": {
+                        "type": "boolean",
+                        "default": false,
+                        "description": "Reset every filter before applying the others."
+                    },
+                    "search": {
+                        "type": "string",
+                        "description": "Search text (names and effect text); empty clears it. This is the game's own search box, which can miss matches in English text (letter case, accents); get_inventory's search is more forgiving."
+                    },
+                    "costs": {
+                        "type": "array",
+                        "items": { "type": [ "integer", "string" ] },
+                        "description": "Cost buttons to turn on, e.g. [0, 1] or ['4+']; the last button covers every higher cost. [] turns them off."
+                    },
+                    "chapter": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 7,
+                        "description": "The one chapter to show (1-7, as far as the game has reached); 0 shows all."
+                    },
+                    "rarity": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "Advanced: rarities, by the names in 'options'."
+                    },
+                    "dice": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "Advanced: die types, by the names in 'options'."
+                    },
+                    "keywords": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "Advanced: status effect keywords, by the names in 'options'."
+                    },
+                    "abilities": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "Advanced: ability keywords (Light, draw, recovery), by the names in 'options'."
+                    },
+                    "dice_count": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "Advanced: numbers of dice, by the names in 'options'."
+                    }
+                },
+                "additionalProperties": false
+            },
+            "outputSchema": {
+                "type": "object",
+                "properties": {
+                    "search": { "type": "string" },
+                    "costs": { "type": "array", "items": { "type": "string" } },
+                    "chapter": { "type": [ "integer", "null" ] },
+                    "rarity": { "type": "array", "items": { "type": "string" } },
+                    "dice": { "type": "array", "items": { "type": "string" } },
+                    "keywords": { "type": "array", "items": { "type": "string" } },
+                    "abilities": { "type": "array", "items": { "type": "string" } },
+                    "dice_count": { "type": "array", "items": { "type": "string" } },
+                    "options": {
+                        "type": "object",
+                        "properties": {
+                            "rarity": { "type": "array", "items": { "type": "string" } },
+                            "dice": { "type": "array", "items": { "type": "string" } },
+                            "keywords": { "type": "array", "items": { "type": "string" } },
+                            "abilities": { "type": "array", "items": { "type": "string" } },
+                            "dice_count": { "type": "array", "items": { "type": "string" } },
+                            "costs": { "type": "array", "items": { "type": "string" } }
+                        }
+                    },
+                    "listed": { "type": "integer" },
+                    "next": { "type": "string" }
+                },
+                "required": [ "search", "costs", "chapter", "listed" ]
+            }
+        },
+        {
+            "name": "get_combat_page",
+            "description": "One combat page as the deck editor shows it when you hover it: cost, range, dice, effect text, rarity, and the keyword panel that explains the keywords its text uses ('keywords': name and explanation). In a deck editor (the librarian's combat page screen, or the reception setup's combat page tab), for the pages it shows: those in its page list (get_inventory kind=combat_pages) and the open librarian's deck.",
+            "annotations": { "readOnlyHint": true },
+            "inputSchema": {
+                "type": "object",
+                "properties": { "card_id": { "type": "string", "minLength": 1, "description": "Combat page id." } },
+                "required": [ "card_id" ],
+                "additionalProperties": false
+            },
+            "outputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string" },
+                    "name": { "type": "string" },
+                    "cost": { "type": "integer" },
+                    "range": { "type": "string" },
+                    "dice": { "type": "array", "items": { "$ref": "#/$defs/die" } },
+                    "effect": { "type": "string" },
+                    "emotion_level_required": { "type": "integer" },
+                    "rarity": { "type": "string" },
+                    "owned_unequipped": { "type": [ "integer", "string" ], "description": "A number, '99+' or 'unlimited'." },
+                    "exclusive": { "type": "boolean" },
+                    "in_deck": { "type": "integer" },
+                    "deck_limit": { "type": "integer" },
+                    "fits_current_key_page": { "type": "boolean" },
+                    "keywords": {
+                        "type": "array",
+                        "description": "The hover's keyword panel.",
+                        "items": {
+                            "type": "object",
+                            "properties": { "name": { "type": "string" }, "desc": { "type": "string" } }
+                        }
+                    }
+                },
+                "required": [ "id", "name", "keywords" ]
+            }
+        },
+        {
+            "name": "get_key_page",
+            "description": "Full details of one key page by instance_id, where the game shows it: in a key page screen (or the reception setup's key page tab), any key page in its list; on other screens with a librarian list, the key page of a librarian in that list. Passives say received_from or given_to when attribution moved them; stored_deck is the deck the page keeps.",
+            "annotations": { "readOnlyHint": true },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "instance_id": {
+                        "type": "integer",
+                        "description": "From get_librarian or get_inventory kind=key_pages. Librarians' default key pages (the game gives them all instance 0) have negative ids."
+                    }
+                },
+                "required": [ "instance_id" ],
+                "additionalProperties": false
+            },
+            "outputSchema": { "$ref": "#/$defs/key_page" }
+        },
+        {
+            "name": "get_receptions",
+            "description": "The receptions on the Invitation screen's story timeline: the books each needs and how many you own, and whether you cleared it. A cleared reception adds what its episode details show: acts, librarians per act, floors, each act's guests and the reward books it can drop. A reception you haven't cleared shows as ??? (no name or details), as on screen. Works only on the Invitation screen.",
+            "annotations": { "readOnlyHint": true },
+            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
+            "outputSchema": {
+                "type": "object",
+                "properties": {
+                    "receptions": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "name": { "type": "string", "description": "'???' until cleared." },
+                                "cleared": { "type": "boolean" },
+                                "stage_id": { "type": "string" },
+                                "chapter": { "type": "integer" },
+                                "books_needed": {
+                                    "type": "array",
+                                    "items": {
+                                        "type": "object",
+                                        "properties": {
+                                            "id": { "type": "string" },
+                                            "name": { "type": "string" },
+                                            "owned": { "type": "integer" }
+                                        }
+                                    }
+                                },
+                                "have_books": { "type": "boolean" },
+                                "acts": { "type": "integer" },
+                                "librarians_per_act": { "type": "integer" },
+                                "floors": { "type": "integer" },
+                                "guests_by_act": {
+                                    "type": "array",
+                                    "description": "Guest names per act.",
+                                    "items": { "type": "array", "items": { "type": "string" } }
+                                },
+                                "rewards": {
+                                    "type": "array",
+                                    "items": {
+                                        "type": "object",
+                                        "properties": { "id": { "type": "string" }, "name": { "type": "string" } }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        {
+            "name": "send_invitation",
+            "description": "The Invitation screen's send button, with these books on the table (the screen must be open). With dry_run=true it only places the books and returns what the table then shows: the reception's name and details if you've cleared it, otherwise ???. If the game won't host the books, sending returns its refusal. The endgame receptions (the Reverberation Ensemble and those after it) take no books: give their stage_id from get_receptions instead. Receptions from Workshop mods are sent with book_ids and workshop=true. That selects them on the timeline and presses their own button ('Greet Uninvited Guests'), whose confirmation popup then needs answer_popup yes.",
+            "annotations": { "readOnlyHint": false },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "book_ids": {
+                        "type": "array",
+                        "items": { "type": "string", "minLength": 1 },
+                        "minItems": 1,
+                        "description": "Book ids, repeated for multiple copies."
+                    },
+                    "stage_id": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "Instead of book_ids: an endgame reception's stage_id, as get_receptions lists it."
+                    },
+                    "dry_run": {
+                        "type": "boolean",
+                        "default": false,
+                        "description": "Only show what the table shows; don't send."
+                    },
+                    "workshop": { "type": "boolean", "default": false, "description": "With book_ids: as with the screen's Workshop toggle on (shown only when a mod adds receptions). The books then make the Workshop reception they're a recipe for, or the game's own when none." },
+                    "workshop_stage": { "type": "string", "minLength": 1, "description": "With workshop: which reception, when the books make several and the game asks in a list (dry_run lists them as workshop_choices)." }
+                },
+                "additionalProperties": false
+            },
+            "outputSchema": {
+                "type": "object",
+                "properties": {
+                    "name": { "type": "string", "description": "The reception, or '???' if not yet cleared." },
+                    "stage_id": { "type": "string", "description": "The endgame reception's stage id, when sent by stage_id." },
+                    "workshop": { "type": "boolean", "description": "Sent (or shown) with the Workshop toggle on." },
+                    "workshop_choices": {
+                        "type": "array",
+                        "description": "dry_run with workshop: the list the game asks to pick from when the books make several Workshop receptions.",
+                        "items": {
+                            "type": "object",
+                            "properties": { "stage_id": { "type": "string" }, "name": { "type": "string" } }
+                        }
+                    },
+                    "dry_run": { "type": "boolean" },
+                    "sent": { "type": "boolean" },
+                    "next": { "type": "string", "description": "What to do next." }
+                }
+            }
+        },
+        {
+            "name": "start_ensemble_battle",
+            "description": "Inside the Reverberation Ensemble, a floor's battle '!' icon: the game asks in a popup whether to begin the reception on that floor, and answer_popup yes opens the reception setup screen. get_library lists the floors that show the icon as 'battle_ready'.",
+            "annotations": { "readOnlyHint": false },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "floor": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "A floor as get_library names it (e.g. Yesod)."
+                    }
+                },
+                "required": [ "floor" ],
+                "additionalProperties": false
+            },
+            "outputSchema": {
+                "type": "object",
+                "properties": { "floor": { "type": "string" }, "next": { "type": "string", "description": "What to do next." } }
+            }
+        },
+        {
+            "name": "start_endgame_battle",
+            "description": "After the Reverberation Ensemble, the tower's endgame battle icon (the floor get_library lists as 'battle_ready'): The Black Silence on Keter's floor, or the final stages. After a midway stop (the Ensemble cleared, the endgame left), it's the selected floor panel's button to go back in, so select a floor first. The game asks in a popup whether to begin; answer_popup yes plays any opening story, then opens reception setup (The Black Silence) or starts the battle (the final stages).",
+            "annotations": { "readOnlyHint": false },
+            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
+            "outputSchema": {
+                "type": "object",
+                "properties": {
+                    "battle": { "type": "string", "enum": [ "black_silence", "final" ] },
+                    "next": { "type": "string", "description": "What to do next." }
+                }
+            }
+        },
+        {
+            "name": "start_abnormality_battle",
+            "description": "Clicks a floor's level-up icon in the library's tower (the floors get_library lists as 'level_up_ready'): the floor's next abnormality battle, or its Realization once those are done. The game asks in a popup; answer_popup yes starts the battle at once with the floor's librarians (no reception setup screen). Not inside the Reverberation Ensemble.",
+            "annotations": { "readOnlyHint": false },
+            "inputSchema": {
+                "type": "object",
+                "properties": { "floor": { "type": "string", "minLength": 1, "description": "The floor, e.g. Malkuth." } },
+                "required": [ "floor" ],
+                "additionalProperties": false
+            },
+            "outputSchema": {
+                "type": "object",
+                "properties": { "floor": { "type": "string" }, "next": { "type": "string", "description": "What to do next." } }
+            }
+        },
+        {
+            "name": "forfeit_endgame_reception",
+            "description": "Inside an endgame reception (the Reverberation Ensemble and those after it), the selected floor panel's 'Forfeit Reception' button: the game warns in a popup that the progress so far is lost, and answer_popup yes leaves. A floor must be selected.",
+            "annotations": { "readOnlyHint": false, "destructiveHint": true },
+            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
+            "outputSchema": { "type": "object", "properties": { "next": { "type": "string", "description": "What to do next." } } }
+        },
+        {
+            "name": "replay_ensemble_floor",
+            "description": "Inside the Reverberation Ensemble, the selected floor panel's button to fight a won floor's battle again: the game asks in a popup, and answer_popup yes resets that floor so its battle '!' returns. The button shows only for a floor whose battle has been won; select that floor first.",
+            "annotations": { "readOnlyHint": false, "destructiveHint": true },
+            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
+            "outputSchema": {
+                "type": "object",
+                "properties": { "floor": { "type": "string" }, "next": { "type": "string", "description": "What to do next." } }
+            }
+        },
+        {
+            "name": "equip_key_page",
+            "description": "The equip button of the key page screen: equips a key page on the librarian whose key page screen is open (or the reception setup's key page tab). In a new game, the first time on the key page screen, the game's key page tutorial opens when a page is clicked: the call then equips nothing ('equipped': false, see 'tutorial'); continue_tutorial through it, then call again with the same page.",
+            "annotations": { "readOnlyHint": false },
+            "inputSchema": {
+                "type": "object",
+                "properties": { "instance_id": { "type": "integer", "description": "Key page instance_id." } },
+                "required": [ "instance_id" ],
+                "additionalProperties": false
+            },
+            "outputSchema": {
+                "type": "object",
+                "properties": {
+                    "ok": { "type": "boolean", "description": "True when the action was carried out." },
+                    "librarian": { "type": "string" },
+                    "note": { "type": "string" },
+                    "unequipped_from": { "type": "string" },
+                    "deck_size": { "type": "string" },
+                    "deck_reduced": { "type": "string" },
+                    "equipped": { "type": "boolean", "description": "False when the key page tutorial opened instead of equipping." },
+                    "tutorial": { "type": "object", "description": "The tutorial the call opened, as in the state's 'tutorial'." },
+                    "next": { "type": "string", "description": "What to do next." }
+                }
+            }
+        },
+        {
+            "name": "unequip_key_page",
+            "description": "The X on the open librarian's key page panel (key page or combat page screen): puts the librarian back in their starter key page. The removed page keeps its deck.",
+            "annotations": { "readOnlyHint": false },
+            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
+            "outputSchema": {
+                "type": "object",
+                "properties": {
+                    "ok": { "type": "boolean", "description": "True when the action was carried out." },
+                    "librarian": { "type": "string" },
+                    "removed": { "type": "string" },
+                    "now_wearing": { "type": [ "string", "null" ] }
+                }
+            }
+        },
+        {
+            "name": "empty_key_page_deck",
+            "description": "The Empty Deck button of a key page in the key page screen's list: returns every page in that key page's stored deck to the inventory, whether or not anyone wears it.",
+            "annotations": { "readOnlyHint": false, "destructiveHint": true },
+            "inputSchema": {
+                "type": "object",
+                "properties": { "instance_id": { "type": "integer", "description": "Key page instance_id." } },
+                "required": [ "instance_id" ],
+                "additionalProperties": false
+            },
+            "outputSchema": {
+                "type": "object",
+                "properties": {
+                    "ok": { "type": "boolean", "description": "True when the action was carried out." },
+                    "key_page": { "type": "string" },
+                    "pages_returned": { "type": "integer" }
+                }
+            }
+        },
+        {
+            "name": "bookmark_key_page",
+            "description": "The Bookmark button of a key page in the key page screen's list: adds it to or removes it from My Favorites.",
+            "annotations": { "readOnlyHint": false, "idempotentHint": true },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "instance_id": { "type": "integer", "description": "Key page instance_id." },
+                    "on": { "type": "boolean", "description": "true to bookmark, false to remove the bookmark." }
+                },
+                "required": [ "instance_id", "on" ],
+                "additionalProperties": false
+            },
+            "outputSchema": {
+                "type": "object",
+                "properties": {
+                    "ok": { "type": "boolean", "description": "True when the action was carried out." },
+                    "key_page": { "type": "string" },
+                    "bookmarked": { "type": "boolean" }
+                }
+            }
+        },
+        {
+            "name": "get_battle_symbols",
+            "description": "The battle symbols of the librarian whose Librarian Info tab is open: the slots, what's equipped in each (and whether it's shown), and the owned symbols not equipped, with their effects.",
+            "annotations": { "readOnlyHint": true },
+            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
+            "outputSchema": {
+                "type": "object",
+                "properties": {
+                    "librarian": { "type": "string" },
+                    "slots": { "type": "array", "items": { "type": "string" } },
+                    "equipped": { "type": "array", "items": { "$ref": "#/$defs/battle_symbol" } },
+                    "unequipped": { "type": "array", "items": { "$ref": "#/$defs/battle_symbol" } }
+                }
+            }
+        },
+        {
+            "name": "equip_battle_symbol",
+            "description": "The Librarian Info tab's symbol picker: equips one of the open librarian's symbols in its slot, replacing what was there.",
+            "annotations": { "readOnlyHint": false },
+            "inputSchema": {
+                "type": "object",
+                "properties": { "symbol_id": { "type": "integer", "description": "From get_battle_symbols." } },
+                "required": [ "symbol_id" ],
+                "additionalProperties": false
+            },
+            "outputSchema": {
+                "type": "object",
+                "properties": {
+                    "ok": { "type": "boolean", "description": "True when the action was carried out." },
+                    "note": { "type": "string" },
+                    "equipped": { "$ref": "#/$defs/battle_symbol" },
+                    "replaced": { "type": "string" }
+                }
+            }
+        },
+        {
+            "name": "unequip_battle_symbol",
+            "description": "The symbol picker's Unequip button: empties one slot of the open librarian.",
+            "annotations": { "readOnlyHint": false },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "slot": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "Slot name, as get_battle_symbols lists them."
+                    }
+                },
+                "required": [ "slot" ],
+                "additionalProperties": false
+            },
+            "outputSchema": {
+                "type": "object",
+                "properties": {
+                    "ok": { "type": "boolean", "description": "True when the action was carried out." },
+                    "unequipped": { "type": "string" },
+                    "slot": { "type": "string" }
+                }
+            }
+        },
+        {
+            "name": "show_battle_symbol",
+            "description": "A battle symbol slot's eye toggle on the Librarian Info tab: whether the open librarian's equipped symbol in that slot is drawn on them. Only the look changes; the symbol's effect applies either way. get_battle_symbols reports 'shown' for each equipped symbol.",
+            "annotations": { "readOnlyHint": false, "idempotentHint": true },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "slot": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "Slot name, as get_battle_symbols lists them."
+                    },
+                    "shown": { "type": "boolean", "description": "true to show the symbol, false to hide it." }
+                },
+                "required": [ "slot", "shown" ],
+                "additionalProperties": false
+            },
+            "outputSchema": {
+                "type": "object",
+                "properties": {
+                    "ok": { "type": "boolean", "description": "True when the action was carried out." },
+                    "slot": { "type": "string" },
+                    "symbol": { "type": "string" },
+                    "shown": { "type": "boolean" }
+                }
+            }
+        },
+        {
+            "name": "open_customization",
+            "description": "The Librarian Info tab's Customize button: opens Customize Librarian for the open librarian. Returns what get_customization returns.",
+            "annotations": { "readOnlyHint": false, "idempotentHint": true },
+            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
+            "outputSchema": {
+                "type": "object",
+                "properties": {
+                    "librarian": { "type": "string" },
+                    "patron_librarian": { "type": "boolean", "description": "Patron librarians keep their name, look and lines." },
+                    "name": { "type": "string" },
+                    "title_prefix": { "type": [ "string", "null" ] },
+                    "title_suffix": { "type": [ "string", "null" ] },
+                    "look": {
+                        "type": "object",
+                        "properties": {
+                            "front_hair": { "type": "integer" },
+                            "back_hair": { "type": "integer" },
+                            "eye": { "type": "integer" },
+                            "brow": { "type": "integer" },
+                            "mouth": { "type": "integer" },
+                            "hair_color": { "type": "string" },
+                            "eye_color": { "type": "string" },
+                            "skin_color": { "type": "string" },
+                            "height": { "type": "integer" }
+                        }
+                    },
+                    "look_counts": {
+                        "type": "object",
+                        "description": "How many of each the window offers; look numbers run from 1 to these, as the window numbers them.",
+                        "properties": {
+                            "front_hair": { "type": "integer" },
+                            "back_hair": { "type": "integer" },
+                            "eye": { "type": "integer" },
+                            "brow": { "type": "integer" },
+                            "mouth": { "type": "integer" }
+                        }
+                    },
+                    "outfit": {
+                        "type": [ "object", "null" ],
+                        "description": "The Appearance Projection key page; null wears the key page's own look.",
+                        "properties": { "id": { "type": "integer" }, "name": { "type": "string" } }
+                    },
+                    "workshop_outfit": { "type": [ "object", "null" ], "description": "A Workshop mod's outfit worn instead of a key page's; null when none. 'id' is missing when its mod isn't loaded.", "properties": { "id": { "type": "integer" }, "name": { "type": "string" } } },
+                    "workshop_outfit_options": { "type": "array", "description": "Outfits Workshop mods add (the outfit panel's Workshop button); empty when none.", "items": { "type": "object", "properties": { "id": { "type": "integer" }, "name": { "type": "string" } } } },
+                    "appearance": { "type": "string", "description": "'a' or 'b', the Appearance Projection buttons." },
+                    "appearance_choosable": { "type": "boolean" },
+                    "dialogue": {
+                        "type": "object",
+                        "properties": {
+                            "start_battle": {
+                                "type": "object",
+                                "properties": {
+                                    "text": { "type": "string" },
+                                    "preset": {
+                                        "type": [ "string", "null" ],
+                                        "description": "The preset's id, or null for a custom line."
+                                    }
+                                }
+                            },
+                            "victory": {
+                                "type": "object",
+                                "properties": {
+                                    "text": { "type": "string" },
+                                    "preset": {
+                                        "type": [ "string", "null" ],
+                                        "description": "The preset's id, or null for a custom line."
+                                    }
+                                }
+                            },
+                            "death": {
+                                "type": "object",
+                                "properties": {
+                                    "text": { "type": "string" },
+                                    "preset": {
+                                        "type": [ "string", "null" ],
+                                        "description": "The preset's id, or null for a custom line."
+                                    }
+                                }
+                            },
+                            "ally_death": {
+                                "type": "object",
+                                "properties": {
+                                    "text": { "type": "string" },
+                                    "preset": {
+                                        "type": [ "string", "null" ],
+                                        "description": "The preset's id, or null for a custom line."
+                                    }
+                                }
+                            },
+                            "kill": {
+                                "type": "object",
+                                "properties": {
+                                    "text": { "type": "string" },
+                                    "preset": {
+                                        "type": [ "string", "null" ],
+                                        "description": "The preset's id, or null for a custom line."
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "dialogue_presets": { "type": "object", "description": "With dialogue_presets: each line's presets." },
+                    "title_options": {
+                        "type": "object",
+                        "properties": {
+                            "prefixes": { "type": "array", "items": { "type": "string" } },
+                            "suffixes": { "type": "array", "items": { "type": "string" } }
+                        }
+                    },
+                    "outfit_options": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "id": { "type": "integer" },
+                                "name": { "type": "string" },
+                                "usable": {
+                                    "type": "boolean",
+                                    "description": "False where the range type doesn't fit the librarian's key page."
+                                }
+                            }
+                        }
+                    },
+                    "unsaved_changes": { "type": "boolean" },
+                    "next": { "type": "string", "description": "What to do next." }
+                }
+            }
+        },
+        {
+            "name": "get_customization",
+            "description": "The open Customize Librarian window's preview: name, title prefix and suffix, look (hair, face, colours, height), outfit (the Appearance Projection key page) and its appearance a/b, and the five battle lines; the options each offers, and whether the preview differs from the saved librarian. Patron librarians keep their name, look and lines.",
+            "annotations": { "readOnlyHint": true },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "dialogue_presets": { "type": "boolean", "default": false, "description": "Also list each line's presets." }
+                },
+                "additionalProperties": false
+            },
+            "outputSchema": {
+                "type": "object",
+                "properties": {
+                    "librarian": { "type": "string" },
+                    "patron_librarian": { "type": "boolean", "description": "Patron librarians keep their name, look and lines." },
+                    "name": { "type": "string" },
+                    "title_prefix": { "type": [ "string", "null" ] },
+                    "title_suffix": { "type": [ "string", "null" ] },
+                    "look": {
+                        "type": "object",
+                        "properties": {
+                            "front_hair": { "type": "integer" },
+                            "back_hair": { "type": "integer" },
+                            "eye": { "type": "integer" },
+                            "brow": { "type": "integer" },
+                            "mouth": { "type": "integer" },
+                            "hair_color": { "type": "string" },
+                            "eye_color": { "type": "string" },
+                            "skin_color": { "type": "string" },
+                            "height": { "type": "integer" }
+                        }
+                    },
+                    "look_counts": {
+                        "type": "object",
+                        "description": "How many of each the window offers; look numbers run from 1 to these, as the window numbers them.",
+                        "properties": {
+                            "front_hair": { "type": "integer" },
+                            "back_hair": { "type": "integer" },
+                            "eye": { "type": "integer" },
+                            "brow": { "type": "integer" },
+                            "mouth": { "type": "integer" }
+                        }
+                    },
+                    "outfit": {
+                        "type": [ "object", "null" ],
+                        "description": "The Appearance Projection key page; null wears the key page's own look.",
+                        "properties": { "id": { "type": "integer" }, "name": { "type": "string" } }
+                    },
+                    "workshop_outfit": { "type": [ "object", "null" ], "description": "A Workshop mod's outfit worn instead of a key page's; null when none. 'id' is missing when its mod isn't loaded.", "properties": { "id": { "type": "integer" }, "name": { "type": "string" } } },
+                    "workshop_outfit_options": { "type": "array", "description": "Outfits Workshop mods add (the outfit panel's Workshop button); empty when none.", "items": { "type": "object", "properties": { "id": { "type": "integer" }, "name": { "type": "string" } } } },
+                    "appearance": { "type": "string", "description": "'a' or 'b', the Appearance Projection buttons." },
+                    "appearance_choosable": { "type": "boolean" },
+                    "dialogue": {
+                        "type": "object",
+                        "properties": {
+                            "start_battle": {
+                                "type": "object",
+                                "properties": {
+                                    "text": { "type": "string" },
+                                    "preset": {
+                                        "type": [ "string", "null" ],
+                                        "description": "The preset's id, or null for a custom line."
+                                    }
+                                }
+                            },
+                            "victory": {
+                                "type": "object",
+                                "properties": {
+                                    "text": { "type": "string" },
+                                    "preset": {
+                                        "type": [ "string", "null" ],
+                                        "description": "The preset's id, or null for a custom line."
+                                    }
+                                }
+                            },
+                            "death": {
+                                "type": "object",
+                                "properties": {
+                                    "text": { "type": "string" },
+                                    "preset": {
+                                        "type": [ "string", "null" ],
+                                        "description": "The preset's id, or null for a custom line."
+                                    }
+                                }
+                            },
+                            "ally_death": {
+                                "type": "object",
+                                "properties": {
+                                    "text": { "type": "string" },
+                                    "preset": {
+                                        "type": [ "string", "null" ],
+                                        "description": "The preset's id, or null for a custom line."
+                                    }
+                                }
+                            },
+                            "kill": {
+                                "type": "object",
+                                "properties": {
+                                    "text": { "type": "string" },
+                                    "preset": {
+                                        "type": [ "string", "null" ],
+                                        "description": "The preset's id, or null for a custom line."
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "dialogue_presets": { "type": "object", "description": "With dialogue_presets: each line's presets." },
+                    "title_options": {
+                        "type": "object",
+                        "properties": {
+                            "prefixes": { "type": "array", "items": { "type": "string" } },
+                            "suffixes": { "type": "array", "items": { "type": "string" } }
+                        }
+                    },
+                    "outfit_options": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "id": { "type": "integer" },
+                                "name": { "type": "string" },
+                                "usable": {
+                                    "type": "boolean",
+                                    "description": "False where the range type doesn't fit the librarian's key page."
+                                }
+                            }
+                        }
+                    },
+                    "unsaved_changes": { "type": "boolean" },
+                    "next": { "type": "string", "description": "What to do next." }
+                }
+            }
+        },
+        {
+            "name": "set_customization",
+            "description": "Changes the Customize Librarian preview, as the window's panels do; nothing is kept until close_customization(save=true). Arguments left out stay as they are, and every argument is checked before any is applied. Returns what get_customization returns.",
+            "annotations": { "readOnlyHint": false, "idempotentHint": true },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "name": { "type": "string", "description": "A typed (custom) name." },
+                    "title_prefix": { "type": "string", "description": "One of title_options.prefixes; empty removes it." },
+                    "title_suffix": { "type": "string", "description": "One of title_options.suffixes; empty removes it." },
+                    "front_hair": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "description": "Bangs, numbered from 1 as the window shows them, up to look_counts.front_hair."
+                    },
+                    "back_hair": { "type": "integer", "minimum": 1, "description": "Backside, from 1." },
+                    "eye": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "description": "From 1, as Face & Expressions numbers them."
+                    },
+                    "brow": { "type": "integer", "minimum": 1 },
+                    "mouth": { "type": "integer", "minimum": 1 },
+                    "hair_color": { "type": "string", "description": "Like '#a05030'." },
+                    "eye_color": { "type": "string" },
+                    "skin_color": { "type": "string" },
+                    "height": { "type": "integer", "minimum": 140, "maximum": 220 },
+                    "outfit": {
+                        "type": [ "integer", "string" ],
+                        "description": "An outfit_options id or name (a usable one); 0, '' or 'none' wears the key page's own look."
+                    },
+                    "workshop_outfit": { "type": [ "integer", "string" ], "description": "Instead of outfit: a workshop_outfit_options id or name; 0, '' or 'none' takes it off (the key page's own look)." },
+                    "appearance": {
+                        "type": "string",
+                        "enum": [ "a", "b" ],
+                        "description": "The two Appearance Projection buttons, where the outfit allows a choice."
+                    },
+                    "dialogue": {
+                        "type": "object",
+                        "description": "Battle lines to set: a preset's id or text picks that preset; other text is a custom line.",
+                        "properties": {
+                            "start_battle": { "type": "string" },
+                            "victory": { "type": "string" },
+                            "death": { "type": "string" },
+                            "ally_death": { "type": "string" },
+                            "kill": { "type": "string" }
+                        },
+                        "additionalProperties": false
+                    }
+                },
+                "additionalProperties": false
+            },
+            "outputSchema": {
+                "type": "object",
+                "properties": {
+                    "librarian": { "type": "string" },
+                    "patron_librarian": { "type": "boolean", "description": "Patron librarians keep their name, look and lines." },
+                    "name": { "type": "string" },
+                    "title_prefix": { "type": [ "string", "null" ] },
+                    "title_suffix": { "type": [ "string", "null" ] },
+                    "look": {
+                        "type": "object",
+                        "properties": {
+                            "front_hair": { "type": "integer" },
+                            "back_hair": { "type": "integer" },
+                            "eye": { "type": "integer" },
+                            "brow": { "type": "integer" },
+                            "mouth": { "type": "integer" },
+                            "hair_color": { "type": "string" },
+                            "eye_color": { "type": "string" },
+                            "skin_color": { "type": "string" },
+                            "height": { "type": "integer" }
+                        }
+                    },
+                    "look_counts": {
+                        "type": "object",
+                        "description": "How many of each the window offers; look numbers run from 1 to these, as the window numbers them.",
+                        "properties": {
+                            "front_hair": { "type": "integer" },
+                            "back_hair": { "type": "integer" },
+                            "eye": { "type": "integer" },
+                            "brow": { "type": "integer" },
+                            "mouth": { "type": "integer" }
+                        }
+                    },
+                    "outfit": {
+                        "type": [ "object", "null" ],
+                        "description": "The Appearance Projection key page; null wears the key page's own look.",
+                        "properties": { "id": { "type": "integer" }, "name": { "type": "string" } }
+                    },
+                    "workshop_outfit": { "type": [ "object", "null" ], "description": "A Workshop mod's outfit worn instead of a key page's; null when none. 'id' is missing when its mod isn't loaded.", "properties": { "id": { "type": "integer" }, "name": { "type": "string" } } },
+                    "workshop_outfit_options": { "type": "array", "description": "Outfits Workshop mods add (the outfit panel's Workshop button); empty when none.", "items": { "type": "object", "properties": { "id": { "type": "integer" }, "name": { "type": "string" } } } },
+                    "appearance": { "type": "string", "description": "'a' or 'b', the Appearance Projection buttons." },
+                    "appearance_choosable": { "type": "boolean" },
+                    "dialogue": {
+                        "type": "object",
+                        "properties": {
+                            "start_battle": {
+                                "type": "object",
+                                "properties": {
+                                    "text": { "type": "string" },
+                                    "preset": {
+                                        "type": [ "string", "null" ],
+                                        "description": "The preset's id, or null for a custom line."
+                                    }
+                                }
+                            },
+                            "victory": {
+                                "type": "object",
+                                "properties": {
+                                    "text": { "type": "string" },
+                                    "preset": {
+                                        "type": [ "string", "null" ],
+                                        "description": "The preset's id, or null for a custom line."
+                                    }
+                                }
+                            },
+                            "death": {
+                                "type": "object",
+                                "properties": {
+                                    "text": { "type": "string" },
+                                    "preset": {
+                                        "type": [ "string", "null" ],
+                                        "description": "The preset's id, or null for a custom line."
+                                    }
+                                }
+                            },
+                            "ally_death": {
+                                "type": "object",
+                                "properties": {
+                                    "text": { "type": "string" },
+                                    "preset": {
+                                        "type": [ "string", "null" ],
+                                        "description": "The preset's id, or null for a custom line."
+                                    }
+                                }
+                            },
+                            "kill": {
+                                "type": "object",
+                                "properties": {
+                                    "text": { "type": "string" },
+                                    "preset": {
+                                        "type": [ "string", "null" ],
+                                        "description": "The preset's id, or null for a custom line."
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "dialogue_presets": { "type": "object", "description": "With dialogue_presets: each line's presets." },
+                    "title_options": {
+                        "type": "object",
+                        "properties": {
+                            "prefixes": { "type": "array", "items": { "type": "string" } },
+                            "suffixes": { "type": "array", "items": { "type": "string" } }
+                        }
+                    },
+                    "outfit_options": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "id": { "type": "integer" },
+                                "name": { "type": "string" },
+                                "usable": {
+                                    "type": "boolean",
+                                    "description": "False where the range type doesn't fit the librarian's key page."
+                                }
+                            }
+                        }
+                    },
+                    "unsaved_changes": { "type": "boolean" },
+                    "next": { "type": "string", "description": "What to do next." }
+                }
+            }
+        },
+        {
+            "name": "close_customization",
+            "description": "Closes Customize Librarian: save=true is Apply (writes the preview to the librarian and saves the game; when something changed, the game then shows its 'The changes have been saved.' popup, which answer_popup ok closes); save=false leaves without keeping the changes.",
+            "annotations": { "readOnlyHint": false },
+            "inputSchema": {
+                "type": "object",
+                "properties": { "save": { "type": "boolean", "description": "Keep the changes." } },
+                "required": [ "save" ],
+                "additionalProperties": false
+            },
+            "outputSchema": {
+                "type": "object",
+                "properties": {
+                    "ok": { "type": "boolean", "description": "True when the action was carried out." },
+                    "saved": { "type": "boolean", "description": "Changes were written to the librarian." },
+                    "discarded": { "type": "boolean", "description": "Changes were dropped." }
+                }
+            }
+        },
+        {
+            "name": "get_credenza",
+            "description": "The open Credenza: its tabs and what the current tab lists. patron_stories: each floor's episodes and the Small Stories; main_story: the receptions on the timeline and whether each has a story before and after it; rematches: each floor's rematch levels; books: chapters, their episodes and the key pages with a story.",
+            "annotations": { "readOnlyHint": true },
+            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
+            "outputSchema": {
+                "type": "object",
+                "properties": {
+                    "tab": { "type": "string" },
+                    "tabs": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": { "tab": { "type": "string" }, "label": { "type": [ "string", "null" ] } }
+                        }
+                    },
+                    "floors": { "type": "array" },
+                    "small_stories": { "type": "array" },
+                    "stories": { "type": "array" },
+                    "chapters": { "type": "array" }
+                },
+                "required": [ "tab" ]
+            }
+        },
+        {
+            "name": "set_credenza_tab",
+            "description": "Switches the Credenza's tab, as clicking it does, and returns what get_credenza returns.",
+            "annotations": { "readOnlyHint": false, "idempotentHint": true },
+            "inputSchema": {
+                "type": "object",
+                "properties": { "tab": { "type": "string", "enum": [ "patron_stories", "main_story", "books", "rematches" ] } },
+                "required": [ "tab" ],
+                "additionalProperties": false
+            },
+            "outputSchema": { "type": "object", "properties": { "tab": { "type": "string" } } }
+        },
+        {
+            "name": "read_book_story",
+            "description": "The Credenza's books tab: the story text of one of the key pages it lists.",
+            "annotations": { "readOnlyHint": true },
+            "inputSchema": {
+                "type": "object",
+                "properties": { "book_id": { "type": "string", "minLength": 1, "description": "From get_credenza's books tab." } },
+                "required": [ "book_id" ],
+                "additionalProperties": false
+            },
+            "outputSchema": {
+                "type": "object",
+                "properties": {
+                    "book_id": { "type": "string" },
+                    "name": { "type": "string" },
+                    "story": { "type": "array", "items": { "type": "string" } }
+                }
+            }
+        },
+        {
+            "name": "start_rematch",
+            "description": "Clicks a level on the Credenza's rematches tab. The game asks for confirmation in a popup; answer_popup yes starts the battle.",
+            "annotations": { "readOnlyHint": false },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "floor": { "type": "string", "minLength": 1, "description": "Floor, as get_credenza names it." },
+                    "level": { "type": "integer", "minimum": 1, "description": "level, as get_credenza lists it." },
+                    "keter_final": { "type": "boolean", "description": "true for a level in the floor's keter_final list." }
+                },
+                "required": [ "floor", "level" ],
+                "additionalProperties": false
+            },
+            "outputSchema": {
+                "type": "object",
+                "properties": { "rematch": { "type": "string" }, "next": { "type": "string", "description": "What to do next." } }
+            }
+        },
+        {
+            "name": "play_credenza_story",
+            "description": "Plays a story from the Credenza's current tab, as clicking it does. kind=patron (floor, episode) and kind=small (number) are on the patron_stories tab; kind=main (stage_id, part) on the main_story tab. The story then works with advance and skip_story.",
+            "annotations": { "readOnlyHint": false },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "kind": { "type": "string", "enum": [ "patron", "small", "main" ] },
+                    "floor": { "type": "string", "minLength": 1, "description": "kind=patron: the floor." },
+                    "episode": { "type": "integer", "description": "kind=patron: the episode number get_credenza lists." },
+                    "number": { "type": "integer", "minimum": 1, "description": "kind=small: the small story number." },
+                    "stage_id": { "type": "string", "minLength": 1, "description": "kind=main: the reception's stage_id." },
+                    "part": {
+                        "type": "string",
+                        "enum": [ "before", "after" ],
+                        "description": "kind=main: the story before or after the reception."
+                    }
+                },
+                "required": [ "kind" ],
+                "additionalProperties": false
+            },
+            "outputSchema": {
+                "type": "object",
+                "properties": {
+                    "ok": { "type": "boolean", "description": "True when the action was carried out." },
+                    "playing": { "type": "string" },
+                    "next": { "type": "string", "description": "What to do next." }
+                }
+            }
+        },
+        {
+            "name": "open_passive_attribution",
+            "description": "Opens the Passive Attribution window. With instance_id: that key page's Attribute Passives button in the key page screen's list. Without: the passive list in the librarian screen's right panel (Combat Pages or Key Page tab), for the open librarian's equipped key page.",
+            "annotations": { "readOnlyHint": false },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "instance_id": {
+                        "type": "integer",
+                        "description": "Key page instance_id; leave out for the open librarian's key page."
+                    }
+                },
+                "additionalProperties": false
+            },
+            "outputSchema": {
+                "type": "object",
+                "properties": {
+                    "ok": { "type": "boolean", "description": "True when the action was carried out." },
+                    "next": { "type": "string", "description": "What to do next." }
+                }
+            }
+        },
+        {
+            "name": "release_key_page_passives",
+            "description": "The Release Passives button of a key page in the key page screen's list: undoes all attribution to it, or, for a page whose passives were given away, gives them back.",
+            "annotations": { "readOnlyHint": false, "destructiveHint": true },
+            "inputSchema": {
+                "type": "object",
+                "properties": { "instance_id": { "type": "integer", "description": "Key page instance_id." } },
+                "required": [ "instance_id" ],
+                "additionalProperties": false
+            },
+            "outputSchema": {
+                "type": "object",
+                "properties": {
+                    "ok": { "type": "boolean", "description": "True when the action was carried out." },
+                    "key_page": { "type": "string" },
+                    "released": { "type": "string" }
+                }
+            }
+        },
+        {
+            "name": "get_passive_attribution",
+            "description": "The open Passive Attribution window: the key page's passive slots (empty, own, or received_from a donor), the cost used/budget, the donor books added and each one's passives with their state, and the books the list offers.",
+            "annotations": { "readOnlyHint": true },
+            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
+            "outputSchema": {
+                "type": "object",
+                "properties": {
+                    "key_page": {
+                        "type": "object",
+                        "properties": { "instance_id": { "type": "integer" }, "name": { "type": "string" } }
+                    },
+                    "cost": { "type": "string", "description": "'used/max'." },
+                    "slots": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "slot": { "type": "integer" },
+                                "empty": { "type": "boolean" },
+                                "name": { "type": "string" },
+                                "received_from": { "type": "string" },
+                                "locked": { "type": "boolean" }
+                            }
+                        }
+                    },
+                    "donor_books": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "instance_id": { "type": "integer" },
+                                "name": { "type": "string" },
+                                "passives": {
+                                    "type": "array",
+                                    "items": {
+                                        "type": "object",
+                                        "properties": {
+                                            "passive_id": { "type": "string" },
+                                            "name": { "type": "string" },
+                                            "cost": { "type": "integer" },
+                                            "desc": { "type": "string" },
+                                            "state": { "type": "string" }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "donor_books_max": { "type": "integer" },
+                    "books": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "instance_id": { "type": "integer" },
+                                "name": { "type": "string" },
+                                "state": { "type": "string" },
+                                "disabled": { "type": "boolean" }
+                            }
+                        }
+                    },
+                    "note": { "type": "string" }
+                }
+            }
+        },
+        {
+            "name": "attribution_toggle_book",
+            "description": "Clicks a book in the Passive Attribution window's list: adds it as a donor, or removes it if already added.",
+            "annotations": { "readOnlyHint": false },
+            "inputSchema": {
+                "type": "object",
+                "properties": { "instance_id": { "type": "integer", "description": "From get_passive_attribution's books." } },
+                "required": [ "instance_id" ],
+                "additionalProperties": false
+            },
+            "outputSchema": {
+                "type": "object",
+                "properties": {
+                    "ok": { "type": "boolean", "description": "True when the action was carried out." },
+                    "added": { "type": "string" },
+                    "removed": { "type": "string" },
+                    "book": { "type": "string" },
+                    "next": { "type": "string", "description": "What to do next." }
+                }
+            }
+        },
+        {
+            "name": "attribution_toggle_passive",
+            "description": "Clicks a donor book's passive in the Passive Attribution window: attributes it to the first empty slot, or takes it back if already attributed.",
+            "annotations": { "readOnlyHint": false },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "donor_instance_id": { "type": "integer", "description": "The donor book's instance_id." },
+                    "passive_id": { "type": "string", "minLength": 1, "description": "From get_passive_attribution." }
+                },
+                "required": [ "donor_instance_id", "passive_id" ],
+                "additionalProperties": false
+            },
+            "outputSchema": {
+                "type": "object",
+                "properties": {
+                    "ok": { "type": "boolean", "description": "True when the action was carried out." },
+                    "cost": { "type": "string", "description": "'used/max'." }
+                }
+            }
+        },
+        {
+            "name": "attribution_remove_passive",
+            "description": "Clicks an attributed passive in the key page's own slot list of the Passive Attribution window: takes it back.",
+            "annotations": { "readOnlyHint": false },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "slot": { "type": "integer", "minimum": 1, "description": "slot, from get_passive_attribution." }
+                },
+                "required": [ "slot" ],
+                "additionalProperties": false
+            },
+            "outputSchema": {
+                "type": "object",
+                "properties": {
+                    "ok": { "type": "boolean", "description": "True when the action was carried out." },
+                    "removed": { "type": "string" },
+                    "cost": { "type": "string", "description": "'used/max'." }
+                }
+            }
+        },
+        {
+            "name": "attribution_close",
+            "description": "The Passive Attribution window's Apply (apply=true) or Cancel button. Both ask for confirmation in a popup (answer_popup).",
+            "annotations": { "readOnlyHint": false },
+            "inputSchema": {
+                "type": "object",
+                "properties": { "apply": { "type": "boolean" } },
+                "required": [ "apply" ],
+                "additionalProperties": false
+            },
+            "outputSchema": { "type": "object", "properties": { "next": { "type": "string", "description": "What to do next." } } }
+        },
+        {
+            "name": "get_saved_decks",
+            "description": "The combat page screen's saved deck lists (shared by all librarians): each slot's name and pages, with pages the open librarian's key page can't use flagged.",
+            "annotations": { "readOnlyHint": true },
+            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
+            "outputSchema": {
+                "type": "object",
+                "properties": {
+                    "librarian": { "type": "string" },
+                    "saved_decks": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "slot": { "type": "integer" },
+                                "empty": { "type": "boolean" },
+                                "name": { "type": "string" },
+                                "page_count": { "type": "integer" },
+                                "pages": {
+                                    "type": "array",
+                                    "items": {
+                                        "type": "object",
+                                        "properties": {
+                                            "id": { "type": "string" },
+                                            "name": { "type": "string" },
+                                            "count": { "type": "integer" },
+                                            "doesnt_fit_key_page": { "type": "boolean" }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        {
+            "name": "save_deck",
+            "description": "Save Current Setup: saves the open librarian's deck to a slot. Overwriting a used slot asks for confirmation in a popup (answer_popup).",
+            "annotations": { "readOnlyHint": false },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "slot": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 19,
+                        "description": "Saved deck slot, from get_saved_decks."
+                    },
+                    "name": { "type": "string", "minLength": 1, "description": "Optional name for the saved list." }
+                },
+                "required": [ "slot" ],
+                "additionalProperties": false
+            },
+            "outputSchema": {
+                "type": "object",
+                "properties": {
+                    "ok": { "type": "boolean", "description": "True when the action was carried out." },
+                    "slot": { "type": "integer" },
+                    "name": { "type": "string" },
+                    "next": { "type": "string", "description": "What to do next." }
+                }
+            }
+        },
+        {
+            "name": "load_saved_deck",
+            "description": "Load Combat Page List, then Apply: replaces the open librarian's deck with a saved list, after confirmation in a popup (answer_popup).",
+            "annotations": { "readOnlyHint": false, "destructiveHint": true },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "slot": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 19,
+                        "description": "Saved deck slot, from get_saved_decks."
+                    }
+                },
+                "required": [ "slot" ],
+                "additionalProperties": false
+            },
+            "outputSchema": { "type": "object", "properties": { "next": { "type": "string", "description": "What to do next." } } }
+        },
+        {
+            "name": "delete_saved_deck",
+            "description": "The delete X of a saved deck list, after confirmation in a popup (answer_popup). Later slots move up by one.",
+            "annotations": { "readOnlyHint": false, "destructiveHint": true },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "slot": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 19,
+                        "description": "Saved deck slot, from get_saved_decks."
+                    }
+                },
+                "required": [ "slot" ],
+                "additionalProperties": false
+            },
+            "outputSchema": { "type": "object", "properties": { "next": { "type": "string", "description": "What to do next." } } }
+        },
+        {
+            "name": "add_to_deck",
+            "description": "Add copies of a combat page from the inventory to the deck of the librarian whose combat page screen is open (or the reception setup's combat page tab), as clicking the page there does.",
+            "annotations": { "readOnlyHint": false },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "card_id": { "type": "string", "minLength": 1, "description": "Combat page id." },
+                    "count": { "type": "integer", "default": 1, "minimum": 1, "description": "Copies." }
+                },
+                "required": [ "card_id" ],
+                "additionalProperties": false
+            },
+            "outputSchema": {
+                "type": "object",
+                "properties": {
+                    "librarian": { "type": "string" },
+                    "added": { "type": "integer" },
+                    "deck_size": { "type": "string" },
+                    "stopped_because": { "type": "string" },
+                    "stance_deck": { "type": "string" }
+                },
+                "required": [ "added" ]
+            }
+        },
+        {
+            "name": "remove_from_deck",
+            "description": "Return copies of a combat page to the inventory from the deck of the librarian whose combat page screen is open (or the reception setup's combat page tab).",
+            "annotations": { "readOnlyHint": false },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "card_id": { "type": "string", "minLength": 1, "description": "Combat page id." },
+                    "count": { "type": "integer", "default": 1, "minimum": 1, "description": "Copies." }
+                },
+                "required": [ "card_id" ],
+                "additionalProperties": false
+            },
+            "outputSchema": {
+                "type": "object",
+                "properties": {
+                    "librarian": { "type": "string" },
+                    "removed": { "type": "integer" },
+                    "deck_size": { "type": "string" },
+                    "stance_deck": { "type": "string" }
+                },
+                "required": [ "removed" ]
+            }
+        },
+        {
+            "name": "clear_deck",
+            "description": "Return the whole deck to the inventory, for the librarian whose combat page screen is open (or the reception setup's combat page tab).",
+            "annotations": { "readOnlyHint": false },
+            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
+            "outputSchema": {
+                "type": "object",
+                "properties": {
+                    "ok": { "type": "boolean", "description": "True when the action was carried out." },
+                    "librarian": { "type": "string" },
+                    "deck_size": { "type": "string" },
+                    "stance_deck": { "type": "string" },
+                    "note": { "type": "string" }
+                }
+            }
+        },
+        {
+            "name": "get_guest",
+            "description": "One guest of the act on the reception setup screen, as its guest panel shows them: key page (HP, stagger, speed, resistances, passives) and deck. Guests the screen shows as ??? can't be read. Works only on the reception setup screen.",
+            "annotations": { "readOnlyHint": true },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "index": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "description": "The guest's index in library.reception.guests."
+                    }
+                },
+                "required": [ "index" ],
+                "additionalProperties": false
+            },
+            "outputSchema": {
+                "type": "object",
+                "properties": {
+                    "index": { "type": "integer" },
+                    "name": { "type": "string" },
+                    "key_page": { "type": [ "object", "null" ] },
+                    "deck": { "type": "array", "items": { "$ref": "#/$defs/deck_page" } }
+                }
+            }
+        },
+        {
+            "name": "get_book_rewards",
+            "description": "The book-burning screen's reward table for one book you own: the key pages and combat pages burning it can still give, each with how many are left of the total. Works only on the book-burning screen.",
+            "annotations": { "readOnlyHint": true },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "book_id": { "type": "string", "minLength": 1, "description": "Book id, from get_inventory kind=books." }
+                },
+                "required": [ "book_id" ],
+                "additionalProperties": false
+            },
+            "outputSchema": {
+                "type": "object",
+                "properties": {
+                    "book": { "type": "object", "properties": { "id": { "type": "string" }, "name": { "type": "string" } } },
+                    "key_pages": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "id": { "type": "string" },
+                                "name": { "type": "string" },
+                                "left": { "type": "integer" },
+                                "total": { "type": "integer" }
+                            }
+                        }
+                    },
+                    "combat_pages": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "id": { "type": "string" },
+                                "name": { "type": "string" },
+                                "left": { "type": "integer" },
+                                "total": { "type": "integer" }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        {
+            "name": "reset_book_rewards",
+            "description": "The book-burning screen's Reset Rewards button for one book you own. The game then asks for confirmation in a popup: answer_popup yes resets the table, no keeps it.",
+            "annotations": { "readOnlyHint": false },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "book_id": { "type": "string", "minLength": 1, "description": "Book id, from get_inventory kind=books." }
+                },
+                "required": [ "book_id" ],
+                "additionalProperties": false
+            },
+            "outputSchema": {
+                "type": "object",
+                "properties": { "book": { "type": "string" }, "next": { "type": "string", "description": "What to do next." } }
+            }
+        },
+        {
+            "name": "burn_books",
+            "description": "The book-burning screen's burn button, for these books: presses each book's + to put them on the screen's burn list (replacing what was queued there, library.burn_list) and presses Burn Books, which burns them on the floor selected there. Returns what came out. The game then plays the burning animation (advance skips it) and shows the result screen (library.burn_result) until close_burn_result. A new game's first burn follows the game's burning tutorial: it takes one book, and its + press opens a tutorial panel, so the first call only lists the book ('listed'); continue_tutorial through the panel, then call again with the same book to burn it.",
+            "annotations": { "readOnlyHint": false },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "books": {
+                        "type": "array",
+                        "minItems": 1,
+                        "description": "Books to burn.",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "id": { "type": "string", "minLength": 1, "description": "Book id." },
+                                "count": { "type": "integer", "default": 1, "minimum": 1, "description": "Copies." }
+                            },
+                            "required": [ "id" ],
+                            "additionalProperties": false
+                        }
+                    }
+                },
+                "required": [ "books" ],
+                "additionalProperties": false
+            },
+            "outputSchema": {
+                "type": "object",
+                "properties": {
+                    "burned": { "type": "integer" },
+                    "floor": { "type": "string" },
+                    "obtained": { "type": "array", "items": { "$ref": "#/$defs/burn_drop" } },
+                    "listed": { "type": "string", "description": "First burn only: the book put on the burn list; the burning tutorial opened instead of the burn." },
+                    "tutorial": { "type": "object", "description": "First burn only: the tutorial now on screen, as in the state's 'tutorial'." },
+                    "next": { "type": "string", "description": "What to do next." }
+                }
+            }
+        },
+        {
+            "name": "choose_title_option",
+            "description": "Press a title menu button. get_game_state's 'title_menu' lists the buttons with the game's labels and which are greyed out. 'exit' closes the game, and this server with it. Works only on the title screen.",
+            "annotations": { "readOnlyHint": false, "destructiveHint": true },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "option": {
+                        "type": "string",
+                        "enum": [ "continue", "new_game", "settings", "credits", "exit" ],
+                        "description": "The 'option' of a title_menu entry."
+                    }
+                },
+                "required": [ "option" ],
+                "additionalProperties": false
+            },
+            "outputSchema": {
+                "type": "object",
+                "properties": { "chose": { "type": "string" }, "next": { "type": "string", "description": "What to do next." } }
+            }
+        },
+        {
+            "name": "choose_menu_option",
+            "description": "Press a button of the game menu (Escape opens it with the escape tool). get_game_state's 'menu' lists its buttons with the game's labels. return_to_title asks first in a battle (a reception's battle is then lost); quit closes the game and this server with it.",
+            "annotations": { "readOnlyHint": false, "destructiveHint": true },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "option": {
+                        "type": "string",
+                        "enum": [ "resume", "manual", "options", "return_to_title", "quit" ],
+                        "description": "The 'option' of a menu entry."
+                    }
+                },
+                "required": [ "option" ],
+                "additionalProperties": false
+            },
+            "outputSchema": {
+                "type": "object",
+                "properties": { "chose": { "type": "string" }, "next": { "type": "string", "description": "What to do next." } }
+            }
+        },
+        {
+            "name": "get_options",
+            "description": "The open Options window's settings as it shows them: the four volumes (0-100) and the dropdowns (language, and on PC resolution, display mode and texture quality) with their choices. Works only while the window is open.",
+            "annotations": { "readOnlyHint": true },
+            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
+            "outputSchema": {
+                "type": "object",
+                "properties": {
+                    "master_volume": { "type": "integer" },
+                    "bgm_volume": { "type": "integer" },
+                    "sfx_volume": { "type": "integer" },
+                    "voice_volume": { "type": "integer" },
+                    "language": {
+                        "type": "object",
+                        "properties": {
+                            "value": { "type": "string" },
+                            "options": { "type": "array", "items": { "type": "string" } },
+                            "locked": {
+                                "type": "boolean",
+                                "description": "Greyed out here (the language outside the title screen)."
+                            }
+                        }
+                    },
+                    "resolution": {
+                        "type": "object",
+                        "properties": {
+                            "value": { "type": "string" },
+                            "options": { "type": "array", "items": { "type": "string" } },
+                            "locked": {
+                                "type": "boolean",
+                                "description": "Greyed out here (the language outside the title screen)."
+                            }
+                        }
+                    },
+                    "display_mode": {
+                        "type": "object",
+                        "properties": {
+                            "value": { "type": "string" },
+                            "options": { "type": "array", "items": { "type": "string" } },
+                            "locked": {
+                                "type": "boolean",
+                                "description": "Greyed out here (the language outside the title screen)."
+                            }
+                        }
+                    },
+                    "texture_quality": {
+                        "type": "object",
+                        "properties": {
+                            "value": { "type": "string" },
+                            "options": { "type": "array", "items": { "type": "string" } },
+                            "locked": {
+                                "type": "boolean",
+                                "description": "Greyed out here (the language outside the title screen)."
+                            }
+                        }
+                    },
+                    "note": { "type": "string" }
+                }
+            }
+        },
+        {
+            "name": "set_options",
+            "description": "Change settings in the open Options window, as dragging its bars, picking from its dropdowns or pressing Reset Volume Settings does. Nothing takes effect until close_options. A dropdown get_options marks 'locked' is greyed out and can't be changed.",
+            "annotations": { "readOnlyHint": false },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "master_volume": { "type": "integer", "minimum": 0, "maximum": 100 },
+                    "bgm_volume": { "type": "integer", "minimum": 0, "maximum": 100 },
+                    "sfx_volume": { "type": "integer", "minimum": 0, "maximum": 100 },
+                    "voice_volume": { "type": "integer", "minimum": 0, "maximum": 100 },
+                    "reset_volume": {
+                        "type": "boolean",
+                        "description": "Press Reset Volume Settings first (master 80, the others 100)."
+                    },
+                    "language": { "type": "string", "minLength": 1, "description": "One of get_options' language choices." },
+                    "resolution": { "type": "string", "minLength": 1, "description": "One of get_options' resolution choices." },
+                    "display_mode": { "type": "string", "minLength": 1, "description": "One of get_options' display mode choices." },
+                    "texture_quality": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "One of get_options' texture quality choices."
+                    }
+                },
+                "additionalProperties": false
+            },
+            "outputSchema": {
+                "type": "object",
+                "properties": {
+                    "master_volume": { "type": "integer" },
+                    "bgm_volume": { "type": "integer" },
+                    "sfx_volume": { "type": "integer" },
+                    "voice_volume": { "type": "integer" },
+                    "language": {
+                        "type": "object",
+                        "properties": {
+                            "value": { "type": "string" },
+                            "options": { "type": "array", "items": { "type": "string" } },
+                            "locked": {
+                                "type": "boolean",
+                                "description": "Greyed out here (the language outside the title screen)."
+                            }
+                        }
+                    },
+                    "resolution": {
+                        "type": "object",
+                        "properties": {
+                            "value": { "type": "string" },
+                            "options": { "type": "array", "items": { "type": "string" } },
+                            "locked": {
+                                "type": "boolean",
+                                "description": "Greyed out here (the language outside the title screen)."
+                            }
+                        }
+                    },
+                    "display_mode": {
+                        "type": "object",
+                        "properties": {
+                            "value": { "type": "string" },
+                            "options": { "type": "array", "items": { "type": "string" } },
+                            "locked": {
+                                "type": "boolean",
+                                "description": "Greyed out here (the language outside the title screen)."
+                            }
+                        }
+                    },
+                    "texture_quality": {
+                        "type": "object",
+                        "properties": {
+                            "value": { "type": "string" },
+                            "options": { "type": "array", "items": { "type": "string" } },
+                            "locked": {
+                                "type": "boolean",
+                                "description": "Greyed out here (the language outside the title screen)."
+                            }
+                        }
+                    },
+                    "note": { "type": "string" },
+                    "changed": { "type": "array", "items": { "type": "string" } }
+                }
+            }
+        },
+        {
+            "name": "close_options",
+            "description": "Press the Options window's Confirm and Exit, its only way out: it applies and saves every setting the window shows, then closes it.",
+            "annotations": { "readOnlyHint": false },
+            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
+            "outputSchema": {
+                "type": "object",
+                "properties": { "closed": { "type": "boolean" }, "applied": { "type": "boolean" } }
+            }
+        },
+        {
+            "name": "set_story_playback",
+            "description": "Turn the story screen's Auto (lines advance by themselves) and fast-forward buttons on or off. The state's 'story' shows both.",
+            "annotations": { "readOnlyHint": false, "idempotentHint": true },
+            "inputSchema": {
+                "type": "object",
+                "properties": { "auto": { "type": "boolean" }, "fast_forward": { "type": "boolean" } },
+                "additionalProperties": false
+            },
+            "outputSchema": {
+                "type": "object",
+                "properties": { "auto": { "type": "boolean" }, "fast_forward": { "type": "boolean" } }
+            }
+        },
+        {
+            "name": "open_story_log",
+            "description": "Open the story's conversation log and return the lines shown so far, oldest first. The story waits until close_story_log.",
+            "annotations": { "readOnlyHint": false, "idempotentHint": true },
+            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
+            "outputSchema": {
+                "type": "object",
+                "properties": {
+                    "lines": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "speaker": { "type": "string" },
+                                "speaker_title": { "type": "string" },
+                                "text": { "type": "string" },
+                                "choice": {
+                                    "type": "boolean",
+                                    "description": "A choice made earlier, shown as a coloured line."
+                                }
+                            }
+                        }
+                    },
+                    "next": { "type": "string", "description": "What to do next." }
+                }
+            }
+        },
+        {
+            "name": "close_story_log",
+            "description": "Close the story's conversation log.",
+            "annotations": { "readOnlyHint": false },
+            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
+            "outputSchema": { "type": "object", "properties": { "closed": { "type": "boolean" } } }
+        },
+        {
+            "name": "choose_story_option",
+            "description": "Pick one of the choices a story shows at a branch (story.choices). The game asks to confirm in a popup. The choice is final.",
+            "annotations": { "readOnlyHint": false, "destructiveHint": true },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "index": { "type": "integer", "minimum": 0, "description": "The 'index' of a story.choices entry." }
+                },
+                "required": [ "index" ],
+                "additionalProperties": false
+            },
+            "outputSchema": {
+                "type": "object",
+                "properties": { "chose": { "type": "integer" }, "next": { "type": "string", "description": "What to do next." } }
+            }
+        },
+        {
+            "name": "answer_popup",
+            "description": "Press a button of the open popup. get_game_state's 'popup' shows its text and buttons. Works only while a popup is open.",
+            "annotations": { "readOnlyHint": false, "destructiveHint": true },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "button": { "type": "string", "enum": [ "ok", "yes", "no" ], "description": "One of popup.buttons." }
+                },
+                "required": [ "button" ],
+                "additionalProperties": false
+            },
+            "outputSchema": {
+                "type": "object",
+                "properties": { "pressed": { "type": "string" }, "popup_text": { "type": "string" } },
+                "required": [ "pressed" ]
+            }
+        },
+        {
+            "name": "choose_reception_floor",
+            "description": "On the reception setup screen, click a floor button to set up that floor. library.reception.floors lists the buttons and which are available.",
+            "annotations": { "readOnlyHint": false },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "floor": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "A floor as library.reception.floors names it."
+                    }
+                },
+                "required": [ "floor" ],
+                "additionalProperties": false
+            },
+            "outputSchema": { "type": "object", "properties": { "floor": { "type": "string" }, "changed": { "type": "boolean" } } }
+        },
+        {
+            "name": "set_reception_librarians",
+            "description": "On the reception setup screen, set which of the selected floor's librarians take part, by clicking their toggles. library.reception.librarians lists them; the toggles keep the screen's own limits.",
+            "annotations": { "readOnlyHint": false },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "slots": {
+                        "type": "array",
+                        "items": { "type": "integer" },
+                        "minItems": 1,
+                        "description": "The 'slot' of each librarian who should take part."
+                    }
+                },
+                "required": [ "slots" ],
+                "additionalProperties": false
+            },
+            "outputSchema": {
+                "type": "object",
+                "properties": {
+                    "selected_slots": { "type": "array", "items": { "type": "integer" } },
+                    "of": { "type": "integer" }
+                }
+            }
+        },
+        {
+            "name": "start_reception",
+            "description": "The reception setup screen's start button.",
+            "annotations": { "readOnlyHint": false },
+            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
+            "outputSchema": {
+                "type": "object",
+                "properties": {
+                    "started": { "type": "boolean" },
+                    "next": { "type": "string", "description": "What to do next." }
+                }
+            }
+        },
+        {
+            "name": "close_burn_result",
+            "description": "The book-burning result screen's Confirm button, back to the book-burning screen. get_game_state's library.burn_result shows what the result screen shows.",
+            "annotations": { "readOnlyHint": false },
+            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
+            "outputSchema": {
+                "type": "object",
+                "properties": { "closed": { "type": "boolean" }, "next": { "type": "string", "description": "What to do next." } }
+            }
+        },
+        {
+            "name": "close_battle_result",
+            "description": "The result screen's button that returns to the library. get_game_state's library.battle_result shows what the screen shows.",
+            "annotations": { "readOnlyHint": false },
+            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
+            "outputSchema": {
+                "type": "object",
+                "properties": { "closed": { "type": "boolean" }, "next": { "type": "string", "description": "What to do next." } }
+            }
+        },
+        {
+            "name": "get_game_state",
+            "description": "Current game state: scene, what the game is waiting for ('awaiting'), which tools apply now, and in a battle every unit's HP, stagger, light, emotion, status effects, passives, speed dice with assigned pages and targets, plus each librarian's hand (page handles, cost, dice, effects, playable, target_ids). With changes_only, only what changed since the last state returned (by get_game_state, wait_for_input or roll_speed_dice), as a JSON Merge Patch under 'changes': members that changed, null for members that are gone or became null, unchanged ones left out. Lists of units, pages or speed dice (items with 'id', 'handle' or 'die') come as {'items': [...]}: each changed item as its key plus the members that changed, new items whole, {key, 'removed': true} for items that are gone, and 'order' when the order changed. 'unchanged': true when nothing changed. combat_log_since_last_state is always whole. If there's nothing to compare with, the whole state comes back with full=true.",
+            "annotations": { "readOnlyHint": true },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "changes_only": {
+                        "type": "boolean",
+                        "default": false,
+                        "description": "Return only what changed since the last state any state tool returned, under 'changes' (scene and awaiting always given). See the tool description."
+                    }
+                },
+                "additionalProperties": false
+            },
+            "outputSchema": { "$ref": "#/$defs/snapshot" }
+        },
+        {
+            "name": "wait_for_input",
+            "description": "Block until the game is waiting for you (awaiting is not 'busy' and has been steady for a moment), or until the timeout, then return the full state. Use after anything that starts animations, loading or screen changes: start_combat, emotion picks, clicks that change screens, sending invitations. On timeout the state is returned with timed_out=true. changes_only works as in get_game_state.",
+            "annotations": { "readOnlyHint": true },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "timeout_seconds": {
+                        "type": "number",
+                        "default": 60,
+                        "minimum": 1,
+                        "maximum": 300,
+                        "description": "Max seconds to wait."
+                    },
+                    "changes_only": {
+                        "type": "boolean",
+                        "default": false,
+                        "description": "Return only what changed since the last state any state tool returned, under 'changes' (scene and awaiting always given). See the tool description."
+                    }
+                },
+                "additionalProperties": false
+            },
+            "outputSchema": { "$ref": "#/$defs/snapshot" }
+        },
+        {
+            "name": "get_combat_log",
+            "description": "What happened in combat, oldest first: clashes and one-sided attacks with their pages, each clash's dice and winner, each die that hit, and HP and stagger damage. Every entry names its battle (a number counting up from the first battle this session), stage, act and scene. Returns one battle (default: the latest) and lists the battles still in the log. New entries also arrive in get_game_state / wait_for_input as combat_log_since_last_state.",
+            "annotations": { "readOnlyHint": true },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "battle": { "type": "integer", "description": "Battle number (default: the latest)." },
+                    "last_n": {
+                        "type": "integer",
+                        "default": 300,
+                        "minimum": 1,
+                        "maximum": 3000,
+                        "description": "How many of that battle's most recent entries."
+                    }
+                },
+                "additionalProperties": false
+            },
+            "outputSchema": {
+                "type": "object",
+                "properties": {
+                    "battle": { "type": "integer" },
+                    "total_entries": { "type": "integer" },
+                    "returned": { "type": "integer" },
+                    "truncated": { "type": "boolean" },
+                    "entries": { "type": "array", "items": { "$ref": "#/$defs/log_entry" } },
+                    "battles_in_log": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "battle": { "type": "integer" },
+                                "stage_id": { "type": [ "string", "null" ] },
+                                "stage": { "type": [ "string", "null" ] },
+                                "entries": { "type": "integer" }
+                            }
+                        }
+                    }
+                },
+                "required": [ "battle", "total_entries", "returned", "truncated", "entries", "battles_in_log" ]
+            }
+        },
+        {
+            "name": "roll_speed_dice",
+            "description": "Stop the spinning speed dice at the start of a scene (Space in the game). Returns the state once card assignment begins.",
+            "annotations": { "readOnlyHint": false },
+            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
+            "outputSchema": { "$ref": "#/$defs/snapshot" }
+        },
+        {
+            "name": "play_card",
+            "description": "Put a combat page on one of a librarian's speed dice, aimed at a target unit's speed die. Replaces any page already on that die. Works for every page listed in the hand and the floor's E.G.O pages.",
+            "annotations": { "readOnlyHint": false },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "librarian_id": { "type": "integer", "description": "id of the librarian playing the page." },
+                    "die": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "description": "Index of that librarian's speed die (0-based)."
+                    },
+                    "page_handle": { "type": "integer", "description": "'handle' of the page from get_game_state." },
+                    "target_id": { "type": "integer", "description": "id of the unit to target (usually an enemy)." },
+                    "target_die": { "type": "integer", "minimum": 0, "description": "Index of the target's speed die (0-based)." }
+                },
+                "required": [ "librarian_id", "die", "page_handle", "target_id", "target_die" ],
+                "additionalProperties": false
+            },
+            "outputSchema": {
+                "type": "object",
+                "properties": {
+                    "ok": { "type": "boolean", "description": "True when the action was carried out." },
+                    "placed": { "type": "boolean" },
+                    "note": { "type": "string" },
+                    "light_available": { "type": "integer" }
+                }
+            }
+        },
+        {
+            "name": "remove_card",
+            "description": "Take the page off one of a librarian's speed dice and return it to hand.",
+            "annotations": { "readOnlyHint": false },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "librarian_id": { "type": "integer", "description": "id of the librarian." },
+                    "die": { "type": "integer", "minimum": 0, "description": "Index of the speed die to clear." }
+                },
+                "required": [ "librarian_id", "die" ],
+                "additionalProperties": false
+            },
+            "outputSchema": {
+                "type": "object",
+                "properties": {
+                    "ok": { "type": "boolean", "description": "True when the action was carried out." },
+                    "light_available": { "type": "integer" }
+                }
+            }
+        },
+        {
+            "name": "auto_assign_cards",
+            "description": "Let the game fill every empty librarian die automatically (the P key).",
+            "annotations": { "readOnlyHint": false },
+            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
+            "outputSchema": {
+                "type": "object",
+                "properties": { "ok": { "type": "boolean", "description": "True when the action was carried out." } }
+            }
+        },
+        {
+            "name": "clear_all_cards",
+            "description": "Remove every page from every librarian die (the Backspace key).",
+            "annotations": { "readOnlyHint": false },
+            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
+            "outputSchema": {
+                "type": "object",
+                "properties": { "ok": { "type": "boolean", "description": "True when the action was carried out." } }
+            }
+        },
+        {
+            "name": "start_combat",
+            "description": "Confirm card assignment and start the scene's combat. Returns as soon as combat begins; then call wait_for_input. With combat_start_wait_for, it first waits until a Today's Shy Look face is showing, as a player watching the face would, since a face changes faster than a client can react. ShyLookAbno (the Today's Shy Look enemy's face, in its abnormality battle or Hod's Realization) always starts combat on the face given. LookOfTheDay (the face on a librarian's Look of the Day abno page) imitates a person's reflexes: 95% of the time combat starts on the face given, but 5% of the time the confirm comes just too late, so combat starts on whatever face the page shows next after that face's second runs out (the page can show the same face again, so that next face is sometimes the one given). face_at_combat_start in the result says which face combat started on.",
+            "annotations": { "readOnlyHint": false },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "combat_start_wait_for": {
+                        "type": "object",
+                        "description": "Optional. Wait for a Today's Shy Look face before confirming. Leave it out, or pass null, to confirm at once in any battle. Give exactly one of the two properties. Refused in a battle with neither a Today's Shy Look enemy nor a Look of the Day page, and refused if the one named isn't there. Gives up after 20 seconds without starting combat. If a clock runs out first, the game starts combat by itself and the result's note says so.",
+                        "properties": {
+                            "ShyLookAbno": { "type": "integer", "minimum": 0, "maximum": 4, "description": "The face (0-4, as the enemy's 'face' in the state) of the Today's Shy Look enemy to start combat on." },
+                            "LookOfTheDay": { "type": "integer", "minimum": 0, "maximum": 4, "description": "The face (0-4, as the abno page's 'face' in the state) of the Look of the Day page to start combat on. If several librarians have the page, the first in battle.librarians." }
+                        },
+                        "additionalProperties": false
+                    }
+                },
+                "additionalProperties": false
+            },
+            "outputSchema": {
+                "type": "object",
+                "properties": {
+                    "ok": { "type": "boolean", "description": "True when the action was carried out." },
+                    "next": { "type": "string", "description": "What to do next." },
+                    "face_at_combat_start": { "type": "integer", "description": "With combat_start_wait_for: the face of the source it named when combat started." },
+                    "note": { "type": "string", "description": "With combat_start_wait_for: set when combat started by itself before the face came up." }
+                }
+            }
+        },
+        {
+            "name": "set_quick_mode",
+            "description": "The battle's Quick Mode toggle (top left, 'Quick Mode : ON/OFF'). battle.quick_mode shows its state.",
+            "annotations": { "readOnlyHint": false, "idempotentHint": true },
+            "inputSchema": {
+                "type": "object",
+                "properties": { "on": { "type": "boolean", "description": "true for ON, false for OFF." } },
+                "required": [ "on" ],
+                "additionalProperties": false
+            },
+            "outputSchema": { "type": "object", "properties": { "quick_mode": { "type": "boolean" } } }
+        },
+        {
+            "name": "choose_emotion_card",
+            "description": "Pick one of the offered abnormality pages (battle.choice.options[index]). If the page applies to a single librarian, pass target_id too, or call choose_emotion_target afterwards.",
+            "annotations": { "readOnlyHint": false },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "index": { "type": "integer", "minimum": 0, "description": "Index into battle.choice.options." },
+                    "target_id": {
+                        "type": "integer",
+                        "description": "Librarian id, for pages that apply to one librarian (applies_to = SelectOne)."
+                    }
+                },
+                "required": [ "index" ],
+                "additionalProperties": false
+            },
+            "outputSchema": {
+                "type": "object",
+                "properties": {
+                    "ok": { "type": "boolean", "description": "True when the action was carried out." },
+                    "picked": { "type": "string" },
+                    "target_id": { "type": "integer" },
+                    "next": { "type": "string", "description": "What to do next." }
+                }
+            }
+        },
+        {
+            "name": "choose_emotion_target",
+            "description": "Choose which librarian receives the abnormality page just picked.",
+            "annotations": { "readOnlyHint": false },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "librarian_id": { "type": "integer", "description": "id from battle.choice.valid_librarian_ids." }
+                },
+                "required": [ "librarian_id" ],
+                "additionalProperties": false
+            },
+            "outputSchema": {
+                "type": "object",
+                "properties": {
+                    "ok": { "type": "boolean", "description": "True when the action was carried out." },
+                    "next": { "type": "string", "description": "What to do next." }
+                }
+            }
+        },
+        {
+            "name": "choose_floor_ego",
+            "description": "Pick one of the offered floor E.G.O pages (battle.choice.options[index]).",
+            "annotations": { "readOnlyHint": false },
+            "inputSchema": {
+                "type": "object",
+                "properties": { "index": { "type": "integer", "minimum": 0, "description": "Index into battle.choice.options." } },
+                "required": [ "index" ],
+                "additionalProperties": false
+            },
+            "outputSchema": {
+                "type": "object",
+                "properties": {
+                    "ok": { "type": "boolean", "description": "True when the action was carried out." },
+                    "next": { "type": "string", "description": "What to do next." }
+                }
+            }
+        }
+    ]
+}

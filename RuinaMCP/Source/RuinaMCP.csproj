@@ -1,0 +1,50 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Shared settings (target framework, output path, GameDir, HarmonyX, core game references) live in Directory.Build.props at the repository root. -->
+
+  <ItemGroup>
+    <!-- ScreenCapture, for the take_screenshot tool. -->
+    <Reference Include="UnityEngine.ScreenCaptureModule">
+      <HintPath>$(ManagedDir)\UnityEngine.ScreenCaptureModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <!-- Texture2D.EncodeToJPG, for the take_screenshot tool. -->
+    <Reference Include="UnityEngine.ImageConversionModule">
+      <HintPath>$(ManagedDir)\UnityEngine.ImageConversionModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <!-- EventSystem, Selectable, Text: the generic UI layer (get_screen / click). -->
+    <!-- AudioClip, in SoundEffectManager.PlayClip's signature (The Price of Silence's penalty sound). -->
+    <Reference Include="UnityEngine.AudioModule">
+      <HintPath>$(ManagedDir)\UnityEngine.AudioModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.UI">
+      <HintPath>$(ManagedDir)\UnityEngine.UI.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <!-- Canvas, CanvasGroup, RectTransformUtility. -->
+    <Reference Include="UnityEngine.UIModule">
+      <HintPath>$(ManagedDir)\UnityEngine.UIModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.TextRenderingModule">
+      <HintPath>$(ManagedDir)\UnityEngine.TextRenderingModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <!-- TMP_Text: most of the game's on-screen text. -->
+    <Reference Include="Unity.TextMeshPro">
+      <HintPath>$(ManagedDir)\Unity.TextMeshPro.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <!-- VideoPlayer, referenced by the opening/logo controllers. -->
+    <Reference Include="UnityEngine.VideoModule">
+      <HintPath>$(ManagedDir)\UnityEngine.VideoModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The API (server instructions, tool names, descriptions and argument schemas), read at startup by ApiSpec. -->
+    <EmbeddedResource Include="Api\ruina-mcp.api.json" LogicalName="RuinaMCP.api.json" />
+  </ItemGroup>
+</Project>

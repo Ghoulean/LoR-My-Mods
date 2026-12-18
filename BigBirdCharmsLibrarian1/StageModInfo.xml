@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<NormalInvitation xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <Version>1.0</Version>
+  <Workshop>
+    <ID>BigBirdCharmsLibrarian1</ID>
+    <Title>Big Bird Charms Librarian 1</Title>
+    <Description>In Binah realization, Big Bird always charms the librarian in the first slot on turn 1</Description>
+    <Tag />
+    <PreviewImage />
+  </Workshop>
+  <InvitationFile>
+    <Stage Exist="false" />
+    <EnemyUnit Exist="false" />
+    <EquipPage_Enemy Exist="false" />
+    <EquipPage_Librarian Exist="false" />
+    <DropBook Exist="false" />
+    <CardDropTable Exist="false" />
+    <CardInfo Exist="false" />
+    <Deck Exist="false" />
+    <Dialog Exist="false" />
+    <BookDesc Exist="false" />
+    <Passive Exist="false" />
+  </InvitationFile>
+</NormalInvitation>
