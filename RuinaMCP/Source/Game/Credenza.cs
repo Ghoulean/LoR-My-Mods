@@ -142,6 +142,7 @@ namespace RuinaMCP.Game
                     break;
                 case "main_story":
                     result["stories"] = MainStories(panel);
+                    result["chapter_stories"] = ChapterStories.List(panel.battleStoryPanel.progressPanel);
                     break;
                 case "rematches":
                     result["floors"] = Rematches(panel);
@@ -216,14 +217,16 @@ namespace RuinaMCP.Game
             var list = new List<object>();
             foreach ((UIStoryProgressIconSlot icon, int index, StageClassInfo stage) in TimelineStages(panel))
             {
-                list.Add(new JsonObject
+                var entry = new JsonObject
                 {
                     { "stage_id", GameAccess.IdText(stage.id) },
                     { "name", StateReader.Clean(Singleton<StageNameXmlList>.Instance.GetName(stage)) },
                     { "chapter", stage.chapter },
-                    { "has_start_story", stage.GetStartStory() != null },
-                    { "has_end_story", stage.GetEndStory() != null },
-                });
+                    { "has_start_story", StoryPlayable(stage.GetStartStory()) },
+                    { "has_end_story", StoryPlayable(stage.GetEndStory()) },
+                };
+                Library.AddTimelineRow(entry, icon, stage);
+                list.Add(entry);
             }
             return list;
         }
@@ -458,6 +461,46 @@ namespace RuinaMCP.Game
         }
 
         /// <summary>
+        /// A reception's story that the game can play. GetStartStory/GetEndStory only check the stage's own entry
+        /// (StageStoryInfo.valid); a few name a story that doesn't exist (Index Proselytes' post-battle 5_6_2: The
+        /// Index's group in Chapter 5 has one episode), and the game's button then does nothing. Vanilla stories are
+        /// looked up in StorySerializer.chapters; mod stories and chapters not loaded are taken on trust.
+        /// </summary>
+        private static bool StoryPlayable(StageStoryInfo story)
+        {
+            if (story == null)
+            {
+                return false;
+            }
+            if (story.IsMod || StorySerializer.chapters == null)
+            {
+                return true;
+            }
+            string[] parts = (story.story ?? "").Split('_');
+            if (parts.Length != 3 || !int.TryParse(parts[0], out int chapter) || !int.TryParse(parts[1], out int group)
+                || !int.TryParse(parts[2], out int episode))
+            {
+                chapter = story.chapter;
+                group = story.group;
+                episode = story.episode;
+            }
+            if (!StorySerializer.chapters.TryGetValue(chapter, out WorkParser.ScenarioRoot root) || root?.groups == null)
+            {
+                return true;
+            }
+            return group >= 1 && group <= root.groups.Count && root.groups[group - 1].episodes != null
+                && episode >= 1 && episode <= root.groups[group - 1].episodes.Count;
+        }
+
+        /// <summary>The Main Story tab: a chapter icon's part (ChapterStories.Play).</summary>
+        public static JsonObject PlayChapterStory(int chapter, int part)
+        {
+            UIStoryArchivesPanel panel = RequireActionable();
+            RequireTab(panel, "main_story");
+            return new JsonObject { { "ok", true }, { "playing", ChapterStories.Play(panel.battleStoryPanel.progressPanel, chapter, part) } };
+        }
+
+        /// <summary>
         /// The Main Story tab: selects the reception on the timeline (UIBattleStoryPanel.SelectedStory) and presses
         /// its story button before or after it (UIBattleStoryInfoPanel.OnClickStoryButton).
         /// </summary>
@@ -471,9 +514,15 @@ namespace RuinaMCP.Game
                 {
                     continue;
                 }
-                if ((end ? stage.GetEndStory() : stage.GetStartStory()) == null)
+                StageStoryInfo story = end ? stage.GetEndStory() : stage.GetStartStory();
+                if (story == null)
                 {
                     throw new ToolException("This reception has no story " + (end ? "after" : "before") + " it (the game disables that button).");
+                }
+                if (!StoryPlayable(story))
+                {
+                    throw new ToolException("This reception has no " + (end ? "post-battle" : "pre-battle") + " story to play: its stage names story "
+                        + story.story + ", which the game's story data doesn't contain, so the button does nothing. Nothing happened.");
                 }
                 panel.battleStoryPanel.SelectedStory(icon, index);
                 panel.battleStoryPanel.storyInfoPanel.OnClickStoryButton(end ? 1 : 0);

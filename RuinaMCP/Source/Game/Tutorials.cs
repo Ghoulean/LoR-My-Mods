@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using HarmonyLib;
+using BattleCharacterProfile;
 using LOR_BattleUnit_UI;
 using RuinaMCP.Mcp;
 using TMPro;
@@ -47,7 +48,10 @@ namespace RuinaMCP.Game
             }
             if (m.IsRunningCreatureTutorial && m.onSelectEnemyFuncForCreatureTutorial != null)
             {
-                return "Click the abnormality (its 'Unit' element in get_screen) to observe it. The game ignores start_combat until then.";
+                int? id = AbnormalityElementId(m.BloodBathEnemyID);
+                return (id != null ? "click {\"id\": " + id + "} on the abnormality's portrait to observe it"
+                        : "Click the abnormality's portrait (a 'Unit' element in get_screen) with click to observe it")
+                    + ". The game ignores start_combat until then.";
             }
             if (!m.IsRunningTutorial)
             {
@@ -71,6 +75,34 @@ namespace RuinaMCP.Game
                 return "start_combat (the start button) ends the walk-through.";
             }
             return null;
+        }
+
+        private static int? _abnormalityId;
+        private static float _abnormalityIdAt = -10f;
+
+        /// <summary>
+        /// The click element of the abnormality's portrait (BattleCharacterProfileUI, whose OnClick tells the
+        /// creature tutorial it was observed), as get_screen would number it. Looked up at most once a second: it
+        /// lists the clickable elements, which costs a few milliseconds in a battle.
+        /// </summary>
+        private static int? AbnormalityElementId(int enemyId)
+        {
+            if (Time.unscaledTime - _abnormalityIdAt < 1f)
+            {
+                return _abnormalityId;
+            }
+            _abnormalityIdAt = Time.unscaledTime;
+            _abnormalityId = null;
+            foreach (UiDriver.Element e in UiDriver.FindClickable())
+            {
+                BattleCharacterProfileUI profile = e.Go.GetComponentInParent<BattleCharacterProfileUI>();
+                if (profile != null && profile.UnitModel != null && profile.UnitModel.UnitData.unitData.EnemyUnitId == enemyId)
+                {
+                    _abnormalityId = GameAccess.HandleOf(e.Go);
+                    break;
+                }
+            }
+            return _abnormalityId;
         }
 
         /// <summary>
@@ -163,6 +195,11 @@ namespace RuinaMCP.Game
             if (hints.Count > 0)
             {
                 result["hints"] = hints;
+                if (!result.ContainsKey("next") && !result.ContainsKey("waiting_for"))
+                {
+                    result["next"] = "The hints are reminders the game keeps on screen. Nothing waits for a click, and "
+                        + "continue_tutorial has nothing to do.";
+                }
             }
             return result.Count > 0 ? result : null;
         }

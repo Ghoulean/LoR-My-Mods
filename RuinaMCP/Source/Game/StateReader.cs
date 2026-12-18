@@ -187,6 +187,11 @@ namespace RuinaMCP.Game
             {
                 state["announcement"] = announcement;
             }
+            JsonObject opening = OpeningMovie.Read();
+            if (opening != null)
+            {
+                state["opening"] = opening;
+            }
             StoryScene.StoryManager story = InputActions.ActiveStory();
             if (story != null)
             {
@@ -198,6 +203,16 @@ namespace RuinaMCP.Game
                     { "text", Clean(story.txtCurDialog != null ? story.txtCurDialog.text : "") },
                     { "still_typing", GameAccess.StoryTyping(story) },
                 };
+                List<object> effects = StoryTranscript.EffectsOnScreen(story);
+                if (effects != null)
+                {
+                    ((JsonObject)state["story"])["effects"] = effects;
+                }
+                string identity = StoryTranscript.IdentityOnScreen(story);
+                if (identity != null)
+                {
+                    ((JsonObject)state["story"])["speaker_identity"] = identity;
+                }
                 GameWindows.AddPlayback(story, (JsonObject)state["story"]);
                 List<object> choices = GameWindows.StoryChoices(story);
                 if (choices != null)
@@ -292,7 +307,7 @@ namespace RuinaMCP.Game
         {
             string hint = BaseHint(awaiting, scene);
             // A tutorial's pointer boxes don't block anything; mention them so they're read.
-            return Tutorials.HasHints() ? hint + " A tutorial hint is shown: see 'tutorial.hints'." : hint;
+            return Tutorials.HasHints() ? hint + " A tutorial reminder is shown in 'tutorial.hints'; it needs no click." : hint;
         }
 
         private static string BaseHint(string awaiting, string scene)
@@ -314,7 +329,7 @@ namespace RuinaMCP.Game
                 case "story":
                     if (scene == "opening")
                     {
-                        return "The opening movie is playing. advance or skip_story skips it to the title menu.";
+                        return "The opening movie is playing; 'opening.lyric' is the line of the song shown now. watch_opening plays it to the end and returns all its lyrics; advance or skip_story skips it to the title menu.";
                     }
                     if (Flow.Overlay() == "conversation_log")
                     {
@@ -324,7 +339,7 @@ namespace RuinaMCP.Game
                     {
                         return "The story asks for a choice: see story.choices, then choose_story_option (it asks to confirm in a popup).";
                     }
-                    return "Dialogue. Read 'story', then advance (next line) or skip_story. set_story_playback turns auto-play or fast-forward on; open_story_log shows the lines so far.";
+                    return "Dialogue. Read 'story', then advance (next line), fast_forward_story (plays the rest of the segment and returns all its lines at once) or skip_story. set_story_playback turns auto-play or fast-forward on; open_story_log shows the lines so far.";
                 case "battle_over":
                     return "Call advance.";
                 default:
@@ -379,6 +394,10 @@ namespace RuinaMCP.Game
         private static List<object> ToolsFor(string awaiting, string scene)
         {
             var tools = new List<object> { "get_game_state", "get_screen", "take_screenshot" };
+            if (ImageStore.Any)
+            {
+                tools.Add("get_image");
+            }
             if (scene == "battle")
             {
                 tools.AddRange(new object[] { "get_combat_log", "set_quick_mode" });
@@ -389,7 +408,7 @@ namespace RuinaMCP.Game
                     tools.Add("roll_speed_dice");
                     break;
                 case "assign_cards":
-                    tools.AddRange(new object[] { "play_card", "remove_card", "auto_assign_cards", "clear_all_cards", "start_combat" });
+                    tools.AddRange(new object[] { "play_card", "remove_card", "auto_assign_cards", "clear_all_cards", "start_combat", "get_keypage_appearance" });
                     break;
                 case "choose_emotion_card":
                     tools.Add("choose_emotion_card");
@@ -401,7 +420,12 @@ namespace RuinaMCP.Game
                     tools.Add("choose_floor_ego");
                     break;
                 case "story":
-                    if (Flow.Overlay() == "conversation_log")
+                    if (scene == "opening")
+                    {
+                        // The opening movie isn't a story segment: it has no log, playback settings or transcript.
+                        tools.AddRange(new object[] { "advance", "watch_opening", "skip_story" });
+                    }
+                    else if (Flow.Overlay() == "conversation_log")
                     {
                         tools.Add("close_story_log");
                     }
@@ -411,7 +435,7 @@ namespace RuinaMCP.Game
                     }
                     else
                     {
-                        tools.AddRange(new object[] { "advance", "skip_story", "set_story_playback", "open_story_log" });
+                        tools.AddRange(new object[] { "advance", "fast_forward_story", "skip_story", "set_story_playback", "open_story_log" });
                     }
                     tools.Add("click");
                     break;
@@ -487,6 +511,7 @@ namespace RuinaMCP.Game
                         if (ui != null && ui.CurrentUIPhase == UI.UIPhase.Invitation)
                         {
                             tools.Add("send_invitation");
+                            tools.Add("play_chapter_story");
                         }
                         if (ui != null && (ui.CurrentUIPhase == UI.UIPhase.Sephirah || ui.CurrentUIPhase == UI.UIPhase.Sepiroth)
                             && LibraryModel.Instance.PlayHistory.Start_TheBlueReverberationPrimaryBattle == 1)
@@ -496,6 +521,10 @@ namespace RuinaMCP.Game
                         else if (ui != null && (ui.CurrentUIPhase == UI.UIPhase.Sephirah || ui.CurrentUIPhase == UI.UIPhase.Sepiroth))
                         {
                             tools.Add("start_abnormality_battle");
+                            if (LibraryModel.Instance.PlayHistory.Start_EndContents == 0)
+                            {
+                                tools.Add("start_small_story");
+                            }
                             if (LibraryModel.Instance.PlayHistory.Start_EndContents >= 1 || LibraryModel.Instance.IsBlueClearMidway())
                             {
                                 tools.Add("start_endgame_battle");
@@ -660,9 +689,11 @@ namespace RuinaMCP.Game
                         ? "Tools for this screen: get_library; inside the Reverberation Ensemble, start_ensemble_battle for a 'battle_ready' floor, "
                             + "and on a selected floor's panel forfeit_endgame_reception and replay_ensemble_floor."
                         : "Tools for this screen: get_library; start_abnormality_battle for a 'level_up_ready' floor (its next abnormality battle, or its Realization); "
+                            + "start_small_story for a 'story_available' floor; "
                             + "after the Ensemble, start_endgame_battle for the 'battle_ready' endgame icon (after a midway stop, on a selected floor's panel).";
                 case UI.UIPhase.Invitation:
-                    return "Tools for this screen: get_receptions, get_inventory (kind=books), send_invitation (or the on-screen controls)."
+                    return "Tools for this screen: get_receptions, get_inventory (kind=books), send_invitation (or the on-screen controls); "
+                        + "play_chapter_story plays a chapter story from get_receptions' chapter_stories."
                         + (Singleton<StageClassInfoList>.Instance.IsSubscribeWorkshopInv()
                             ? " The Workshop toggle is shown: send_invitation workshop=true sends books as a Workshop mod's reception."
                             : "");

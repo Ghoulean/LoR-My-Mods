@@ -27,9 +27,9 @@ namespace RuinaMCP.Game
 
             server.Bind("roll_speed_dice", _ => RollSpeedDice());
 
-            server.Bind("play_card", args => ToolResult.Json(MainThread.Run(() => BattleActions.PlayCard(
+            server.Bind("play_card", args => ToolResult.Json(MainThread.Poll(BattleActions.PlayCardSteps(
                 Args.Int(args, "librarian_id"), Args.Int(args, "die"), Args.Int(args, "page_handle"),
-                Args.Int(args, "target_id"), Args.Int(args, "target_die")))));
+                Args.Int(args, "target_id"), Args.Int(args, "target_die")), 10)));
 
             server.Bind("remove_card", args => ToolResult.Json(MainThread.Run(() => BattleActions.RemoveCard(
                 Args.Int(args, "librarian_id"), Args.Int(args, "die")))));

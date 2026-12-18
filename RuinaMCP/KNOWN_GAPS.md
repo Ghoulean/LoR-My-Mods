@@ -24,11 +24,17 @@ instant pages. The API file, validator and dispatcher were tested with a throwaw
 repository, since it has no test projects.
 
 **Not tested in game:**
+- `fast_forward_story`'s early stops: at story choices, under a popup or tutorial, and at its 45 s limit. A full
+  segment to its end is tested.
+- `speaker_identity` from the script's character name, for lines whose voice file has no Latin name
+  (ch7_Black_ep1_____1, ch8_Yesod_ep5_____1-03). Names from voice files are tested.
 - `set_customization workshop_outfit`: choosing a Workshop mod's outfit. No loaded mod adds one; the refusals
   are tested.
 - `clear_all_cards`'s fallback. The game's own clear-all (StageController.SetUnequipCardAll) once threw
   ArgumentOutOfRangeException in SpeedDiceUI.DeselectCard (Hod's Realization, Laetitia's phase: a librarian had
   fewer dice than dice UIs); the tool then removes the pages die by die. That state hasn't come up again.
+- The timeline `row` (`get_receptions`, `get_credenza`) on a save that hasn't cleared every row. The rows count
+  hidden icons too, so the numbers shouldn't shift as rows unlock; only the Complete save has been checked.
 - `outputSchema` conformance for tools not used yet. Nothing used so far is logged as a mismatch ("doesn't match
   its outputSchema" in `Player.log`).
 
@@ -56,9 +62,28 @@ repository, since it has no test projects.
   A screen that ignores input for a moment after it looks settled needs a `busy` rule, as the title menu
   (UITitleController.isStartBlockButton) and the library's screen change animation (UIBgScreenChangeAnim) have.
   No other case is known; a tool refused, or a click that does nothing, right after `wait_for_input` would be one.
+- **Story effects are notes, not pictures.** Each line's `effects` come from the episode's effect file
+  (StoryManager.effectDefinition): sounds, screen filters, background changes, characters entering, leaving or
+  shaking, emotion marks and body sprite changes. What an illustration or a changed sprite looks like isn't in the
+  data: `fast_forward_story` keeps a screenshot of those lines (`image_id`, `get_image`); when advancing line by
+  line, `take_screenshot` shows them. Not reported: music, facial expressions (116 sprite names, many misspelt),
+  and the few effects the game hard-codes for particular lines in Chapters 1, 6, 7 and 1000 (StoryManager.ClickEvent
+  and ChangeDialog). Background names are the game's own: places, episode-numbered illustrations
+  (ch8_Malkuth_ep5_1) and some Korean words.
+- **Battle appearance changes aren't described.** When a unit changes form mid-battle (Malkuth's Realization:
+  Angela's five phases, PassiveAbility_105010's ChangeEgoSkin and SetCustomName), the state's `name` follows the
+  new name and the combat log keeps the librarians' remarks on it, but nothing notes the change itself; the new
+  look is seen through `get_keypage_appearance` (the unit alone) or `take_screenshot`.
+- **The opening movie is lyrics only.** `opening.lyric` and `watch_opening` give the song's translated
+  subtitles (GameOpeningController's timed list). The video is reachable only through `take_screenshot`, and the
+  song itself not at all. Any key or click skips the movie, `watch_opening` included: it then returns the lines
+  shown up to that point.
 
 ## Design decisions
 
+- **No call waits longer than 45 s.** MCP clients commonly give up on a request after 60 s (the SDKs' default),
+  and the game plays on while the result is thrown away. `wait_for_input` takes at most 45 s; `fast_forward_story`
+  and `watch_opening` return after 45 s with what they have, and a second call carries on.
 - **The state shows what a player sees.** No reasons the game doesn't show (pages report only `playable`, the
   title menu only `available`), no names or explanations for marks the game shows as a bare icon (`markings`
   give `icon`, plus `desc` only when the game shows one on hover). Where the server itself refuses something,
@@ -102,6 +127,9 @@ Seen once, not reproduced. Look again if they come up in another run.
 
 ## Vanilla behaviour, not bugs
 
+- **Index Proselytes has no post-battle story.** Its stage names story 5_6_2, which doesn't exist (The Index's
+  group in Chapter 5 has one episode), so the Credenza's Post-Battle button does nothing. `get_credenza` reports
+  `has_end_story: false` and `play_credenza_story` refuses, checking the game's story data rather than the stage's entry.
 The server reports these as the game does them. They look like bugs to an agent.
 
 - **Quitting with a library edit screen open loses its edits.** The Esc menu's Quit (UIEscPanel.OnClickEvent,

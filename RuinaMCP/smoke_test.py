@@ -91,7 +91,7 @@ def assign_cards(client, state):
 
 def autoplay(client):
     while True:
-        state = client.call("wait_for_input", {"timeout_seconds": 120})
+        state = client.call("wait_for_input", {"timeout_seconds": 45})
         awaiting = state["awaiting"]
         print(f"awaiting={awaiting} scene={state.get('battle', {}).get('scene_number')}")
         if state.get("timed_out"):

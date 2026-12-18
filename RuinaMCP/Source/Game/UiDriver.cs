@@ -614,6 +614,13 @@ namespace RuinaMCP.Game
             {
                 return "Level up floor | " + FloorLabel(floor.sephirah) + " | starts its Realization (abnormality) battle";
             }
+            // The speech icon a floor shows when one of its Small Stories waits (and Keter's on the left): it plays it.
+            Component talk = floor != null ? Traverse.Create(floor).Field("img_talkStoryIcon").GetValue<Component>() : null;
+            Component leftTalk = floor != null ? Traverse.Create(floor).Field("img_lefttalkStoryIcon").GetValue<Component>() : null;
+            if (floor != null && ((talk != null && IsUnder(go, talk.transform)) || (leftTalk != null && IsUnder(go, leftTalk.transform))))
+            {
+                return FloorLabel(floor.sephirah) + " | Small Story";
+            }
             // The Reverberation Ensemble's battle icon (and Keter's on the left): it asks to begin that floor's battle.
             Component ensemble = floor != null ? Traverse.Create(floor).Field("img_BattleTheBlueReverberation").GetValue<Component>() : null;
             Component leftEnsemble = floor != null ? Traverse.Create(floor).Field("img_leftBattleTheBlueReverberation").GetValue<Component>() : null;

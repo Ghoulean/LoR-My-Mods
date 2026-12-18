@@ -28,6 +28,7 @@ namespace RuinaMCP
                 CombatLog.Install(harmony, Log);
                 GameWindows.Install(harmony, Log);
                 ScreenChange.Install(harmony, Log);
+                StoryTranscript.Install(harmony, Log);
 
                 ApiSpec api = ApiSpec.LoadEmbedded(typeof(Initializer).Assembly, ApiResource);
                 foreach (string warning in api.Warnings)

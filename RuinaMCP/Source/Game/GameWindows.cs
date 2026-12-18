@@ -382,6 +382,7 @@ namespace RuinaMCP.Game
                 log.OnClickDialogLogButton(null);
             }
             var lines = new List<object>();
+            string lastPlace = null;
             foreach (CharacterDialogLogData d in log.dialogDataList)
             {
                 if (!d.isDialog)
@@ -390,18 +391,14 @@ namespace RuinaMCP.Game
                     lines.Add(new JsonObject { { "text", StateReader.Clean(d.extratext) }, { "choice", true } });
                     continue;
                 }
-                var line = new JsonObject();
-                // CharacterDialogLog.Init shows no name for a monologue.
-                if (d.dialog.Teller != "Monologue")
+                // The game's log has no places: StoryTranscript noted the one shown as each line started.
+                string place = StoryTranscript.PlaceFor(d.dialog);
+                if (!string.IsNullOrEmpty(place) && place != lastPlace)
                 {
-                    line["speaker"] = StateReader.Clean(d.dialog.Teller);
-                    if (!string.IsNullOrEmpty(d.dialog.Title))
-                    {
-                        line["speaker_title"] = StateReader.Clean(d.dialog.Title);
-                    }
+                    lines.Add(new JsonObject { { "location_changed", place } });
+                    lastPlace = place;
                 }
-                line["text"] = StateReader.Clean(d.dialog.Content);
-                lines.Add(line);
+                lines.Add(StoryTranscript.LineJson(d.dialog));
             }
             return new JsonObject { { "lines", lines }, { "next", "The story waits while the log is open; close_story_log closes it." } };
         }

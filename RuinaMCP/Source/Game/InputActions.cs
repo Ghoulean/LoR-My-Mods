@@ -234,15 +234,19 @@ namespace RuinaMCP.Game
                 case UIPhase.Main_ItemList:
                     (ui.GetUIPanel(UIPanelType.ItemList) as UIEquipPageInventoryPanel)?.OnCancel();
                     break;
-                default:
+                case UIPhase.Story:
+                    // The Credenza's panel object stays active on other screens, so go by the phase: only while the
+                    // Credenza is the screen does its cancel do anything a right-click would.
                     foreach (UIStoryArchivesPanel archives in SceneObjects.All<UIStoryArchivesPanel>())
                     {
                         if (archives.isActiveAndEnabled)
                         {
                             archives.OnCancel();
-                            return "closed the story archives";
+                            return "closed the Credenza";
                         }
                     }
+                    throw new ToolException("The Credenza's panel isn't open. Use get_screen to find a button.");
+                default:
                     throw new ToolException("This screen (" + ui.CurrentUIPhase + ") has no right-click back. Use get_screen to find a button.");
             }
             return "back from " + ui.CurrentUIPhase;

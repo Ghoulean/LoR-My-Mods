@@ -572,12 +572,52 @@ namespace RuinaMCP.Game
                     }
                     JsonObject entry = ShownReception(stage);
                     entry["chapter"] = stage.chapter;
+                    AddTimelineRow(entry, icon, stage);
                     entry["books_needed"] = books;
                     entry["have_books"] = haveAll;
                     list.Add(entry);
                 }
             }
-            return new JsonObject { { "receptions", list } };
+            return new JsonObject { { "receptions", list }, { "chapter_stories", ChapterStories.List(timeline) } };
+        }
+
+        /// <summary>Urban Plague, Urban Nightmare and Star of the City: the grades whose timeline has rows.</summary>
+        private const int FirstRowChapter = 4;
+        private const int LastRowChapter = 6;
+
+        /// <summary>
+        /// Adds 'row' for a reception of a grade laid out in rows: 1 for the bottom row of the grade's block, which
+        /// the timeline (drawn bottom to top) reaches first. The rows are the heights of the story line icons the
+        /// grade's block holds (each grade is one parent, [Rect]4thPhase and on), hidden icons included, so the
+        /// numbers don't change as rows unlock.
+        /// </summary>
+        internal static void AddTimelineRow(JsonObject entry, UIStoryProgressIconSlot icon, StageClassInfo stage)
+        {
+            if (stage.chapter < FirstRowChapter || stage.chapter > LastRowChapter || icon.transform.parent == null)
+            {
+                return;
+            }
+            UnityEngine.Transform block = icon.transform.parent;
+            var heights = new SortedSet<int>();
+            for (int i = 0; i < block.childCount; i++)
+            {
+                UIStoryProgressIconSlot other = block.GetChild(i).GetComponent<UIStoryProgressIconSlot>();
+                if (other != null && !other._ischapterIcon)
+                {
+                    heights.Add(UnityEngine.Mathf.RoundToInt(other.transform.localPosition.y));
+                }
+            }
+            int row = 1;
+            int own = UnityEngine.Mathf.RoundToInt(icon.transform.localPosition.y);
+            foreach (int h in heights)
+            {
+                if (h == own)
+                {
+                    entry["row"] = row;
+                    return;
+                }
+                row++;
+            }
         }
 
         /// <summary>The names get_receptions gives the receptions this timeline icon shows ("???" until cleared).</summary>
@@ -1485,6 +1525,22 @@ namespace RuinaMCP.Game
         /// Sends an invitation with these books: UIInvitationRightMainPanel.SendInvitation's checks, then what
         /// ConfirmSendInvitation does. The game then plays any opening story and opens the reception setup screen.
         /// </summary>
+        /// <summary>The Invitation screen's timeline: a chapter icon's part (ChapterStories.Play).</summary>
+        public static JsonObject PlayChapterStory(int chapter, int part)
+        {
+            UI.UIController ui = UI.UIController.Instance;
+            if (GameAccess.SceneName() != "library" || ui.CurrentUIPhase != UIPhase.Invitation)
+            {
+                throw new ToolException("Open the Invitation screen first; in the Credenza, play_credenza_story kind=chapter plays these.");
+            }
+            if (Flow.PopupOpen())
+            {
+                throw new ToolException("A popup is already open; answer it first.");
+            }
+            UIStoryProgressPanel timeline = (ui.GetUIPanel(UIPanelType.Invitation) as UIInvitationPanel)?.InvCenterStoryPanel;
+            return new JsonObject { { "ok", true }, { "playing", ChapterStories.Play(timeline, chapter, part) } };
+        }
+
         public static JsonObject SendInvitation(List<LorId> bookIds, bool dryRun, bool workshop, string workshopStage)
         {
             UI.UIController ui = UI.UIController.Instance;
@@ -1806,6 +1862,40 @@ namespace RuinaMCP.Game
                 { "floor", floor.Sephirah.ToString() },
                 { "next", "The game asks in a popup whether to enter the battle (see 'popup'; the first one ever plays a story first). "
                     + "answer_popup yes starts it at once with the floor's librarians, as their key pages and decks are now." },
+            };
+        }
+
+        private static readonly System.Reflection.MethodInfo PlayTalkStory = AccessTools.Method(typeof(UISephirahFloor), "talkEvent");
+
+        /// <summary>
+        /// Clicks a floor's Small Story icon in the library's tower (UISephirahFloor.OnClickTalkIconInEvent, which calls
+        /// talkEvent): the floor's next Small Story (101_1_N, LibraryModel.GetEpNumberTalkStory) plays at once.
+        /// </summary>
+        public static JsonObject StartSmallStory(string floorName)
+        {
+            RequireLibraryScreen();
+            if (LibraryModel.Instance.PlayHistory.Start_EndContents == 1)
+            {
+                throw new ToolException("After the Reverberation Ensemble begins the floors show no Small Stories; the Credenza replays those "
+                    + "already seen (play_credenza_story).");
+            }
+            if (Flow.PopupOpen())
+            {
+                throw new ToolException("A popup is already open; answer it first.");
+            }
+            LibraryFloorModel floor = RequireFloor(floorName);
+            UIMainPanel main = RequireTower();
+            UISephirahFloor icon = Array.Find(main.SephirahFloors, f => f != null && f.sephirah == floor.Sephirah && f.gameObject.activeInHierarchy);
+            if (icon == null || FloorIconState(icon) != UISephirahFloor.SephirahState.TalkStory)
+            {
+                throw new ToolException("The " + floor.Sephirah + " floor shows no Small Story icon: get_library lists the floors that are 'story_available'.");
+            }
+            UISoundManager.instance.PlayEffectSound(UISoundType.Ui_Click);
+            PlayTalkStory.Invoke(icon, null);
+            return new JsonObject
+            {
+                { "floor", floor.Sephirah.ToString() },
+                { "next", "The Small Story starts. Call wait_for_input, then play it like any story (awaiting=story)." },
             };
         }
 

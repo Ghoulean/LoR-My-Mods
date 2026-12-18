@@ -67,6 +67,18 @@ namespace RuinaMCP.Game
                 bool? fast = args.ContainsKey("fast_forward") ? Args.Bool(args, "fast_forward") : (bool?)null;
                 return ToolResult.Json(MainThread.Run(() => GameWindows.SetStoryPlayback(auto, fast)));
             });
+            server.Bind("fast_forward_story", _ => ToolResult.Json(MainThread.Poll(StoryTranscript.FastForwardSteps(), 300, true)));
+            server.Bind("watch_opening", _ => ToolResult.Json(MainThread.Poll(OpeningMovie.WatchSteps(), 300)));
+            server.Bind("get_image", args =>
+            {
+                string id = Args.Str(args, "image_id");
+                byte[] jpeg = ImageStore.Get(id);
+                if (jpeg == null)
+                {
+                    throw new ToolException("No image " + id + ". Images last for this game session (the latest 100).");
+                }
+                return ToolResult.Text("image " + id).AddImage(jpeg, "image/jpeg");
+            });
             server.Bind("open_story_log", _ => ToolResult.Json(MainThread.Run(GameWindows.OpenStoryLog)));
             server.Bind("close_story_log", _ => ToolResult.Json(MainThread.Run(GameWindows.CloseStoryLog)));
             server.Bind("choose_story_option", args =>
@@ -98,6 +110,13 @@ namespace RuinaMCP.Game
                 int width = Args.Int(args, "max_width");
                 byte[] jpeg = MainThread.Poll(() => new Step<byte[]>(Screenshot.CaptureJpeg(width)), 10, true);
                 return ToolResult.Text("screenshot").AddImage(jpeg, "image/jpeg");
+            });
+
+            server.Bind("get_keypage_appearance", args =>
+            {
+                int id = Args.Int(args, "unit_id");
+                (string name, byte[] png) = MainThread.Run(() => UnitAppearance.Capture(id));
+                return ToolResult.Text(name + " (unit " + id + ") as drawn now").AddImage(png, "image/png");
             });
 
             server.Bind("click", args =>
@@ -293,6 +312,12 @@ namespace RuinaMCP.Game
                 return ToolResult.Json(MainThread.Run(() => Library.StartAbnormalityBattle(floor)));
             });
 
+            server.Bind("start_small_story", args =>
+            {
+                string floor = Args.Str(args, "floor");
+                return ToolResult.Json(MainThread.Run(() => Library.StartSmallStory(floor)));
+            });
+
             server.Bind("forfeit_endgame_reception", _ => ToolResult.Json(MainThread.Run(Library.ForfeitEndgameReception)));
 
             server.Bind("replay_ensemble_floor", _ => ToolResult.Json(MainThread.Run(Library.ReplayEnsembleFloor)));
@@ -391,9 +416,22 @@ namespace RuinaMCP.Game
                     int number = Args.OptionalInt(args, "number") ?? throw new ToolException("kind=small needs number.");
                     return ToolResult.Json(MainThread.Run(() => Credenza.PlaySmallStory(number)));
                 }
+                if (kind == "chapter")
+                {
+                    int chapter = Args.OptionalInt(args, "chapter") ?? throw new ToolException("kind=chapter needs chapter and number.");
+                    int chapterPart = Args.OptionalInt(args, "number") ?? throw new ToolException("kind=chapter needs chapter and number.");
+                    return ToolResult.Json(MainThread.Run(() => Credenza.PlayChapterStory(chapter, chapterPart)));
+                }
                 string stage = Args.OptionalStr(args, "stage_id") ?? throw new ToolException("kind=main needs stage_id and part.");
                 string part = Args.OptionalStr(args, "part") ?? throw new ToolException("kind=main needs stage_id and part.");
                 return ToolResult.Json(MainThread.Run(() => Credenza.PlayMainStory(stage, part == "after")));
+            });
+
+            server.Bind("play_chapter_story", args =>
+            {
+                int chapter = Args.Int(args, "chapter");
+                int part = Args.Int(args, "part");
+                return ToolResult.Json(MainThread.Run(() => Library.PlayChapterStory(chapter, part)));
             });
 
             server.Bind("open_passive_attribution", args =>

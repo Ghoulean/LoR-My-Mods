@@ -1,6 +1,6 @@
 {
     "$comment": "The RuinaMCP API: the server instructions and every tool's name, description, annotations and input schema, in the shape MCP's tools/list returns. Embedded in the DLL; handlers are bound by tool name in Game/Tools.cs and Game/GeneralTools.cs. Arguments are validated against inputSchema (and 'default' values filled in) before a handler runs. Text here describes the interface only: agents learn the game itself from the game.",
-    "instructions": "You are playing Library of Ruina through this server. This server only tells you how to see the game and give it input; learn how the game works the way a player does, from its tutorials, its on-screen text and trying things.\nStart with get_game_state: 'awaiting' says what kind of input the game is waiting for, 'hint' says which tools give it, 'tools_now' lists the tools that apply. awaiting=busy -> wait_for_input. awaiting=ui -> use the screen's own tools in tools_now when there are any ('popup' and 'title_menu' in the state have theirs; while 'overlay' names an open game window, only get_screen and click reach it). Otherwise get_screen lists every clickable element and the visible text; click(id) presses one; hover shows tooltips; back is right-click; escape is Esc. awaiting=story -> advance or skip_story. take_screenshot shows the screen when the lists aren't enough. Other awaiting values have their own tools, listed in tools_now.\nTools whose names start with get_ read information the game's screens show; the other tools act like the game's own buttons. Tool errors say what was refused and leave the game unchanged.",
+    "instructions": "You are playing Library of Ruina through this server. This server only tells you how to see the game and give it input; learn how the game works the way a player does, from its tutorials, its on-screen text and trying things.\nStart with get_game_state: 'awaiting' says what kind of input the game is waiting for, 'hint' says which tools give it, 'tools_now' lists the tools that apply. awaiting=busy -> wait_for_input. awaiting=ui -> use the screen's own tools in tools_now when there are any ('popup' and 'title_menu' in the state have theirs; while 'overlay' names an open game window, only get_screen and click reach it). Otherwise get_screen lists every clickable element and the visible text; click(id) presses one; hover shows tooltips; back is right-click; escape is Esc. awaiting=story -> advance, fast_forward_story or skip_story (watch_opening for the opening movie). Other awaiting values have their own tools, listed in tools_now.\nTools whose names start with get_ read information the game's screens show; the other tools act like the game's own buttons. Tool errors say what was refused and leave the game unchanged.\nTo see the game, use the tools made for it: get_image shows a picture another tool kept, by its image_id (fast_forward_story keeps one when a line brings a new illustration or changes a character's look); in battle, while choosing pages, get_keypage_appearance shows one unit alone as it looks now, which shows a change of form that the state gives only as a new name. Use take_screenshot as a fallback, when neither the state, get_screen nor these tools show what you need, or to capture a striking moment; the other tools give more exact information.",
     "$comment_defs": "Shared schema pieces, referenced as {\"$ref\": \"#/$defs/name\"} and expanded when the file is loaded.",
     "$defs": {
         "die": {
@@ -280,14 +280,23 @@
                         }
                     }
                 },
+                "opening": {
+                    "type": "object",
+                    "description": "While the opening movie plays.",
+                    "properties": {
+                        "lyric": { "type": "string", "description": "The line of the song the subtitles show now; absent between lines." }
+                    }
+                },
                 "story": {
                     "type": "object",
                     "description": "The dialogue on screen.",
                     "properties": {
                         "speaker": { "type": "string" },
                         "speaker_title": { "type": "string" },
+                        "speaker_identity": { "type": "string", "description": "For a speaker the game hides ('???'): the same value for the same character, wherever they speak." },
                         "text": { "type": "string" },
                         "location": { "type": "string" },
+                        "effects": { "type": "array", "items": { "type": "string" }, "description": "What the line shows and plays besides its text, as short notes: sounds, screen effects, background changes, characters entering, leaving, shaking or changing appearance. Absent when there are none." },
                         "still_typing": { "type": "boolean" },
                         "auto": { "type": "boolean", "description": "The Auto button is on." },
                         "fast_forward": { "type": "boolean", "description": "The fast-forward button is on." },
@@ -663,6 +672,17 @@
                     }
                 },
                 "required": [ "clickable" ]
+            }
+        },
+        {
+            "name": "get_keypage_appearance",
+            "description": "In battle, while choosing pages (awaiting=assign_cards) only: a PNG of one unit alone, as it is drawn now (its current form and pose, with its own effects and particles), on a transparent background. Shows a change of form mid-battle that the state only gives as a new name. The battle's screen filters aren't applied.",
+            "annotations": { "readOnlyHint": true },
+            "inputSchema": {
+                "type": "object",
+                "properties": { "unit_id": { "type": "integer", "description": "A unit's id from battle.librarians or battle.enemies." } },
+                "required": [ "unit_id" ],
+                "additionalProperties": false
             }
         },
         {
@@ -1450,13 +1470,32 @@
             "outputSchema": { "$ref": "#/$defs/key_page" }
         },
         {
+            "name": "play_chapter_story",
+            "description": "On the Invitation screen: plays a chapter story from the timeline's chapter icons (get_receptions' chapter_stories), as clicking its part icon does. The game returns to the Invitation screen when it ends. The story then works with advance, fast_forward_story and skip_story.",
+            "annotations": { "readOnlyHint": false },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "chapter": { "type": "integer", "minimum": 1 },
+                    "part": { "type": "integer", "minimum": 1 }
+                },
+                "required": [ "chapter", "part" ],
+                "additionalProperties": false
+            },
+            "outputSchema": {
+                "type": "object",
+                "properties": { "ok": { "type": "boolean" }, "playing": { "type": "string" } }
+            }
+        },
+        {
             "name": "get_receptions",
-            "description": "The receptions on the Invitation screen's story timeline: the books each needs and how many you own, and whether you cleared it. A cleared reception adds what its episode details show: acts, librarians per act, floors, each act's guests and the reward books it can drop. A reception you haven't cleared shows as ??? (no name or details), as on screen. Works only on the Invitation screen.",
+            "description": "The receptions on the Invitation screen's story timeline: the books each needs and how many you own, and whether you cleared it. A cleared reception adds what its episode details show: acts, librarians per act, floors, each act's guests and the reward books it can drop. A reception you haven't cleared shows as ??? (no name or details), as on screen. Also lists the timeline's chapter icons and their story parts (chapter_stories; play_chapter_story plays one). Works only on the Invitation screen. Receptions of Urban Plague, Urban Nightmare and Star of the City (chapters 4 to 6) have their timeline row: 1 is the grade's bottom row, which the timeline (drawn bottom to top) reaches first.",
             "annotations": { "readOnlyHint": true },
             "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
             "outputSchema": {
                 "type": "object",
                 "properties": {
+                    "chapter_stories": { "type": "array", "description": "The chapter icons on the timeline, one per grade: chapter, name and the part icons it shows (part 4, kind abnormality, is Canard's first abnormality story)." },
                     "receptions": {
                         "type": "array",
                         "items": {
@@ -1579,6 +1618,21 @@
                     "battle": { "type": "string", "enum": [ "black_silence", "final" ] },
                     "next": { "type": "string", "description": "What to do next." }
                 }
+            }
+        },
+        {
+            "name": "start_small_story",
+            "description": "Clicks a floor's Small Story icon in the library's tower (the floors get_library lists as 'story_available'): the floor's next Small Story plays at once. Before the Reverberation Ensemble only; the Credenza replays those already seen.",
+            "annotations": { "readOnlyHint": false },
+            "inputSchema": {
+                "type": "object",
+                "properties": { "floor": { "type": "string", "minLength": 1, "description": "The floor, e.g. Keter." } },
+                "required": [ "floor" ],
+                "additionalProperties": false
+            },
+            "outputSchema": {
+                "type": "object",
+                "properties": { "floor": { "type": "string" }, "next": { "type": "string", "description": "What to do next." } }
             }
         },
         {
@@ -2242,7 +2296,7 @@
         },
         {
             "name": "get_credenza",
-            "description": "The open Credenza: its tabs and what the current tab lists. patron_stories: each floor's episodes and the Small Stories; main_story: the receptions on the timeline and whether each has a story before and after it; rematches: each floor's rematch levels; books: chapters, their episodes and the key pages with a story.",
+            "description": "The open Credenza: its tabs and what the current tab lists. patron_stories: each floor's episodes and the Small Stories; main_story: the receptions on the timeline, their chapter (and row, for chapters 4 to 6) and whether each has a story before and after it, and the chapter icons' stories (chapter_stories); rematches: each floor's rematch levels; books: chapters, their episodes and the key pages with a story.",
             "annotations": { "readOnlyHint": true },
             "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
             "outputSchema": {
@@ -2259,6 +2313,7 @@
                     "floors": { "type": "array" },
                     "small_stories": { "type": "array" },
                     "stories": { "type": "array" },
+                    "chapter_stories": { "type": "array", "description": "The chapter icons on the timeline, one per grade: chapter, name and the part icons it shows (part 4, kind abnormality, is Canard's first abnormality story)." },
                     "chapters": { "type": "array" }
                 },
                 "required": [ "tab" ]
@@ -2316,15 +2371,16 @@
         },
         {
             "name": "play_credenza_story",
-            "description": "Plays a story from the Credenza's current tab, as clicking it does. kind=patron (floor, episode) and kind=small (number) are on the patron_stories tab; kind=main (stage_id, part) on the main_story tab. The story then works with advance and skip_story.",
+            "description": "Plays a story from the Credenza's current tab, as clicking it does. kind=patron (floor, episode) and kind=small (number) are on the patron_stories tab; kind=main (stage_id, part) and kind=chapter (chapter, number: a part from chapter_stories) on the main_story tab. The story then works with advance and skip_story.",
             "annotations": { "readOnlyHint": false },
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "kind": { "type": "string", "enum": [ "patron", "small", "main" ] },
+                    "kind": { "type": "string", "enum": [ "patron", "small", "main", "chapter" ] },
+                    "chapter": { "type": "integer", "minimum": 1, "description": "kind=chapter: the chapter from chapter_stories." },
                     "floor": { "type": "string", "minLength": 1, "description": "kind=patron: the floor." },
                     "episode": { "type": "integer", "description": "kind=patron: the episode number get_credenza lists." },
-                    "number": { "type": "integer", "minimum": 1, "description": "kind=small: the small story number." },
+                    "number": { "type": "integer", "minimum": 1, "description": "kind=small: the small story number; kind=chapter: the part number from chapter_stories." },
                     "stage_id": { "type": "string", "minLength": 1, "description": "kind=main: the reception's stage_id." },
                     "part": {
                         "type": "string",
@@ -3025,6 +3081,73 @@
             }
         },
         {
+            "name": "fast_forward_story",
+            "description": "Turn on the story screen's fast-forward and let the story play until this segment ends, then return every line of the segment at once, from its first line (also those shown before the call). Stops early when the story shows choices, a popup or tutorial covers it, or after 45 s (so the call returns before a client's 60 s timeout; fast-forward pauses, and calling again plays on). Where a line brings a new background or changes a character's appearance, it pauses about a second and keeps a screenshot (the line's image_id; get_image shows it). Leaves fast-forward as it was if it stopped with the story still on screen.",
+            "annotations": { "readOnlyHint": false },
+            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
+            "outputSchema": {
+                "type": "object",
+                "properties": {
+                    "stopped": { "type": "string", "enum": [ "ended", "choices", "covered", "time_limit" ] },
+                    "lines": {
+                        "type": "array",
+                        "items": {
+                                "type": "object",
+                                "description": "A line, a choice made earlier (choice), or a change of place (location_changed, before the first line shown there).",
+                                "properties": {
+                                    "speaker": { "type": "string" },
+                                    "speaker_title": { "type": "string" },
+                                    "speaker_identity": { "type": "string", "description": "For a speaker the game hides ('???'): the same value for the same character, wherever they speak." },
+                                    "text": { "type": "string" },
+                                    "choice": {
+                                        "type": "boolean",
+                                        "description": "A choice made earlier, shown as a coloured line."
+                                    },
+                                    "location_changed": { "type": "string", "description": "The place the following lines take place in." },
+                                "effects": { "type": "array", "items": { "type": "string" }, "description": "What the line shows and plays besides its text, as short notes: sounds, screen effects, background changes, characters entering, leaving, shaking or changing appearance. Absent when there are none." },
+                                "image_id": { "type": "string", "description": "fast_forward_story only: a screenshot taken when this line brought a new background or changed a character's appearance. get_image shows it." }
+                                }
+                            }
+                    },
+                    "next": { "type": "string", "description": "What to do next." }
+                }
+            }
+        },
+        {
+            "name": "watch_opening",
+            "description": "Let the opening movie play to its end, then return the lyrics its subtitles showed, with the video time each appeared at (also those shown before the call). The song itself can't be heard through this server. Returns after 45 s at most (before a client's 60 s timeout); call again for the rest.",
+            "annotations": { "readOnlyHint": true },
+            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
+            "outputSchema": {
+                "type": "object",
+                "properties": {
+                    "stopped": { "type": "string", "enum": [ "ended", "time_limit" ] },
+                    "lyrics": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "time": { "type": "number", "description": "Seconds into the movie." },
+                                "text": { "type": "string" }
+                            }
+                        }
+                    },
+                    "next": { "type": "string", "description": "What to do next." }
+                }
+            }
+        },
+        {
+            "name": "get_image",
+            "description": "Show an image by the image_id another tool returned (fast_forward_story's screenshots of the illustrations it passed). Images last for this game session; the latest 100 are kept.",
+            "annotations": { "readOnlyHint": true },
+            "inputSchema": {
+                "type": "object",
+                "properties": { "image_id": { "type": "string", "minLength": 1 } },
+                "required": [ "image_id" ],
+                "additionalProperties": false
+            }
+        },
+        {
             "name": "open_story_log",
             "description": "Open the story's conversation log and return the lines shown so far, oldest first. The story waits until close_story_log.",
             "annotations": { "readOnlyHint": false, "idempotentHint": true },
@@ -3036,14 +3159,19 @@
                         "type": "array",
                         "items": {
                             "type": "object",
+                            "description": "A line, a choice made earlier (choice), or a change of place (location_changed, before the first line shown there).",
                             "properties": {
                                 "speaker": { "type": "string" },
                                 "speaker_title": { "type": "string" },
+                                "speaker_identity": { "type": "string", "description": "For a speaker the game hides ('???'): the same value for the same character, wherever they speak." },
                                 "text": { "type": "string" },
                                 "choice": {
                                     "type": "boolean",
                                     "description": "A choice made earlier, shown as a coloured line."
-                                }
+                                },
+                                "location_changed": { "type": "string", "description": "The place the following lines take place in." },
+                                "effects": { "type": "array", "items": { "type": "string" }, "description": "What the line shows and plays besides its text, as short notes: sounds, screen effects, background changes, characters entering, leaving, shaking or changing appearance. Absent when there are none." },
+                                "image_id": { "type": "string", "description": "fast_forward_story only: a screenshot taken when this line brought a new background or changed a character's appearance. get_image shows it." }
                             }
                         }
                     },
@@ -3195,10 +3323,10 @@
                 "properties": {
                     "timeout_seconds": {
                         "type": "number",
-                        "default": 60,
+                        "default": 45,
                         "minimum": 1,
-                        "maximum": 300,
-                        "description": "Max seconds to wait."
+                        "maximum": 45,
+                        "description": "Max seconds to wait; at most 45, so the call returns before a client's 60 s request timeout. Call again to keep waiting."
                     },
                     "changes_only": {
                         "type": "boolean",
