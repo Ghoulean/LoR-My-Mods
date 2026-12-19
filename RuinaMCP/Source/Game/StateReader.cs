@@ -499,6 +499,10 @@ namespace RuinaMCP.Game
                         {
                             tools.AddRange(new object[] { "get_librarian", "get_key_page" });
                         }
+                        if (Library.LibrarianFiguresOpen())
+                        {
+                            tools.Add("get_librarian_appearance");
+                        }
                         if (Library.InventoryKindsOpen().Count > 0)
                         {
                             tools.Add("get_inventory");
@@ -558,9 +562,15 @@ namespace RuinaMCP.Game
                         {
                             tools.AddRange(new object[] { "get_credenza", "set_credenza_tab", "start_rematch", "play_credenza_story", "read_book_story" });
                         }
-                        if (BattleSymbols.OpenPanel() != null)
+                        UILibrarianAppearanceInfoPanel infoPanel = BattleSymbols.OpenPanel();
+                        if (infoPanel != null)
                         {
-                            tools.AddRange(new object[] { "get_battle_symbols", "equip_battle_symbol", "unequip_battle_symbol", "show_battle_symbol", "open_customization" });
+                            tools.AddRange(new object[] { "get_battle_symbols", "equip_battle_symbol", "unequip_battle_symbol", "show_battle_symbol" });
+                            // Only while the Customize button is clickable (not greyed out).
+                            if (Customization.ButtonClickable(infoPanel))
+                            {
+                                tools.Add("open_customization");
+                            }
                         }
                         if (Library.KeyPageEditorOpen())
                         {

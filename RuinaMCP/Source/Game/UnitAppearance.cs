@@ -52,6 +52,57 @@ namespace RuinaMCP.Game
                 throw new ToolException("Unit " + unitId + " isn't drawn right now.");
             }
 
+            BattleCamManager cams = SingletonBehavior<BattleCamManager>.Instance;
+            Camera reference = cams != null ? (CharacterCam(cams) ?? cams.mainCam) : Camera.main;
+            Quaternion rotation = reference != null ? reference.transform.rotation : Quaternion.identity;
+            return (StateReader.UnitName(unit), Render(appearance, rotation, "Unit " + unitId));
+        }
+
+        /// <summary>
+        /// get_librarian_appearance: a librarian as the library screens draw them. Those screens don't draw the
+        /// figure in the scene: UICharacterRenderer keeps a CharacterAppearance per listed librarian (slots 0-9 for
+        /// the librarian lists, slot 10 for the Librarian Info and Customize Librarian preview) and renders each with
+        /// its own camera into the texture the screen shows. This draws that same CharacterAppearance alone, the way
+        /// get_keypage_appearance draws a battle unit. Only librarians the screen's list shows, as get_librarian.
+        /// </summary>
+        public static (string name, byte[] png) CaptureLibrarian(string floor, int slot)
+        {
+            UnitDataModel unit = Library.ListedLibrarian(floor, slot);
+            UI.UICharacterRenderer renderer = SingletonBehavior<UI.UICharacterRenderer>.Instance;
+            int index = -1;
+            if (renderer != null && renderer.characterList != null)
+            {
+                // Prefer a list slot: slot 10 is the Customize Librarian preview, which can hold unsaved changes.
+                for (int i = 0; i < renderer.characterList.Count; i++)
+                {
+                    UI.UICharacter c = renderer.characterList[i];
+                    if (c != null && c.unitModel == unit && c.unitAppearance != null && (index < 0 || index == 10))
+                    {
+                        index = i;
+                    }
+                }
+            }
+            if (index < 0)
+            {
+                throw new ToolException(unit.name + " isn't drawn on this screen yet.");
+            }
+            CharacterAppearance appearance = renderer.characterList[index].unitAppearance;
+            if (!appearance.gameObject.activeInHierarchy)
+            {
+                throw new ToolException(unit.name + " isn't drawn on this screen right now.");
+            }
+            Camera reference = renderer.cameraList != null && index < renderer.cameraList.Count ? renderer.cameraList[index] : null;
+            Quaternion rotation = reference != null ? reference.transform.rotation : Quaternion.identity;
+            return (unit.name, Render(appearance, rotation, unit.name));
+        }
+
+        /// <summary>
+        /// Draws one CharacterAppearance alone: its renderers move for one render to a layer no camera draws, a
+        /// temporary orthographic camera looking along rotation renders that layer onto a transparent background,
+        /// and the layers are put back. Main thread only.
+        /// </summary>
+        private static byte[] Render(CharacterAppearance appearance, Quaternion rotation, string who)
+        {
             var renderers = new List<Renderer>();
             foreach (Renderer r in appearance.GetComponentsInChildren<Renderer>(false))
             {
@@ -62,12 +113,8 @@ namespace RuinaMCP.Game
             }
             if (renderers.Count == 0)
             {
-                throw new ToolException("Unit " + unitId + " has nothing drawn right now.");
+                throw new ToolException(who + " has nothing drawn right now.");
             }
-
-            BattleCamManager cams = SingletonBehavior<BattleCamManager>.Instance;
-            Camera reference = cams != null ? (CharacterCam(cams) ?? cams.mainCam) : Camera.main;
-            Quaternion rotation = reference != null ? reference.transform.rotation : Quaternion.identity;
 
             // Frame the sprites (particles can spread far, so they're drawn but don't size the frame).
             Bounds? frame = null;
@@ -90,7 +137,7 @@ namespace RuinaMCP.Game
             height *= 1f + Margin * 2f;
             if (width <= 0f || height <= 0f)
             {
-                throw new ToolException("Unit " + unitId + " has no visible size right now.");
+                throw new ToolException(who + " has no visible size right now.");
             }
 
             int layer = FreeLayer();
@@ -133,7 +180,7 @@ namespace RuinaMCP.Game
                 RenderTexture.active = rt;
                 image.ReadPixels(new Rect(0, 0, pixelsWide, pixelsHigh), 0, 0);
                 image.Apply();
-                return (StateReader.UnitName(unit), image.EncodeToPNG());
+                return image.EncodeToPNG();
             }
             finally
             {
@@ -187,7 +234,7 @@ namespace RuinaMCP.Game
                     return i;
                 }
             }
-            throw new ToolException("No free render layer to draw the unit on.");
+            throw new ToolException("No free render layer to draw the character on.");
         }
     }
 }

@@ -262,6 +262,19 @@ namespace RuinaMCP.Game
             };
         }
 
+        /// <summary>
+        /// The librarian at floor/slot, if the open screen's librarian list draws them (get_librarian_appearance).
+        /// The same librarians as get_librarian, plus a floor's screen, whose list shows each librarian's figure.
+        /// </summary>
+        public static UnitDataModel ListedLibrarian(string floorName, int slot)
+        {
+            RequireReadScreen(LibrarianFiguresOpen(), "a screen with a librarian list (a floor's screen, a librarian's "
+                + "screen, their key page or combat page screen, or reception setup)");
+            UnitDataModel u = RequireUnit(floorName, slot, out LibraryFloorModel floor);
+            RequireListedOnScreen(u, floor);
+            return u;
+        }
+
         public static JsonObject Librarian(string floorName, int slot)
         {
             // The floor screen (Sephirah) lists names only; clicking one opens their screen, which shows the details.
@@ -343,6 +356,7 @@ namespace RuinaMCP.Game
             switch (kind)
             {
                 case "combat_pages":
+                    _lastPageSearch = string.IsNullOrEmpty(search) ? null : search;
                     // listed_only: the page list as the screen shows it, in its order (set_page_filters applied).
                     List<DiceCardItemModel> pages = listedOnly ? PageFilters.Listed(PageFilters.RequireList()) : Singleton<InventoryModel>.Instance.GetCardList();
                     foreach (DiceCardItemModel c in pages)
@@ -753,10 +767,57 @@ namespace RuinaMCP.Game
             }
         }
 
-        public static JsonObject EquipKeyPage(int instanceId)
+        /// <summary>
+        /// equip_key_page as steps for MainThread.Poll, as a player does it: the key page list scrolls to the page if
+        /// it isn't on screen (then a pause), the page is clicked to show its buttons (then a pause), and Equip is
+        /// pressed. A page that can't be equipped is refused before any of that.
+        /// </summary>
+        public static Func<Step<JsonObject>> EquipKeyPageSteps(int instanceId)
+        {
+            return UiAnimation.Steps(done => EquipKeyPageRun(instanceId, done));
+        }
+
+        private static IEnumerator<int> EquipKeyPageRun(int instanceId, Action<JsonObject> done)
         {
             UnitDataModel unit = RequireOpenEditor(Editor.KeyPage);
             BookModel book = RequireKeyPage(instanceId);
+            JsonObject early = CheckEquip(unit, book);
+            if (early != null)
+            {
+                done(early);
+                yield break;
+            }
+            UnityEngine.Component list = KeyPageListView.FindList();
+            if (list != null)
+            {
+                bool scrolled = false;
+                IEnumerator<int> scroll = KeyPageListView.ScrollIntoView(list, book, s => scrolled = s);
+                while (scroll.MoveNext())
+                {
+                    yield return scroll.Current;
+                }
+                if (scrolled)
+                {
+                    yield return UiAnimation.PauseMs;
+                }
+                if (list != null && KeyPageListView.OpenMenu(list, book))
+                {
+                    yield return UiAnimation.PauseMs;
+                }
+            }
+            if (!KeyPageEditorOpen() || UI.UIController.Instance.CurrentUnit != unit)
+            {
+                throw new ToolException("The key page screen changed before Equip was pressed. Nothing changed.");
+            }
+            done(PressEquip(unit, book));
+        }
+
+        /// <summary>
+        /// The refusals equip_key_page gives before anything is shown, and its answers that need no press: null when
+        /// the Equip button would be pressed.
+        /// </summary>
+        private static JsonObject CheckEquip(UnitDataModel unit, BookModel book)
+        {
             RequireListSlotClickable(book);
             if (!Singleton<BookInventoryModel>.Instance.GetBookList_equip().Contains(book))
             {
@@ -771,6 +832,34 @@ namespace RuinaMCP.Game
             {
                 return new JsonObject { { "ok", true }, { "librarian", unit.name }, { "note", "already equipped" } };
             }
+            if (book.owner != null)
+            {
+                return null;
+            }
+            // The game shows only the disabled button's text, not why; neither does the refusal.
+            if (EquipDisabled(unit, book))
+            {
+                throw new ToolException("The equip button is disabled for this key page on " + unit.name + " ('"
+                    + StateReader.Clean(TextDataModel.GetText("ui_equippage_notequip", Array.Empty<object>())) + "'). Nothing changed.");
+            }
+            UIMainTutorialManager tutorial = SceneObjects.Singleton<UIMainTutorialManager>();
+            if (EquipTutorialPending(tutorial) && tutorial.endEquipPageClickFuncForTutorial == null)
+            {
+                return StartEquipTutorial(tutorial, book);
+            }
+            return null;
+        }
+
+        /// <summary>Whether a new game's key page tutorial still waits (only the library's key page screen runs it, UIEquipPageInventoryPanel).</summary>
+        private static bool EquipTutorialPending(UIMainTutorialManager tutorial)
+        {
+            return LibraryModel.Instance.PlayHistory.tutorial_EnterEquipPagePanel == 0 && tutorial != null
+                && UI.UIController.Instance.CurrentUIPhase == UIPhase.Main_ItemList;
+        }
+
+        /// <summary>The Equip button of a key page in the list (UIInvenEquipPageSlot.OnClickEquipButton), after CheckEquip.</summary>
+        private static JsonObject PressEquip(UnitDataModel unit, BookModel book)
+        {
             if (book.owner != null)
             {
                 // On a page someone else wears, the equip button (UIInvenEquipPageSlot.OnClickEquipButton) only takes
@@ -793,20 +882,8 @@ namespace RuinaMCP.Game
                     { "note", "The page was in use, so the equip button took it off " + previous.name + ". Call equip_key_page again to equip it on " + unit.name + "." },
                 };
             }
-            // The game shows only the disabled button's text, not why; neither does the refusal.
-            if (EquipDisabled(unit, book))
-            {
-                throw new ToolException("The equip button is disabled for this key page on " + unit.name + " ('"
-                    + StateReader.Clean(TextDataModel.GetText("ui_equippage_notequip", Array.Empty<object>())) + "'). Nothing changed.");
-            }
             UIMainTutorialManager tutorial = SceneObjects.Singleton<UIMainTutorialManager>();
-            // Only the library's key page screen runs it (UIEquipPageInventoryPanel); reception setup has its own list.
-            bool equipTutorial = LibraryModel.Instance.PlayHistory.tutorial_EnterEquipPagePanel == 0 && tutorial != null
-                && UI.UIController.Instance.CurrentUIPhase == UIPhase.Main_ItemList;
-            if (equipTutorial && tutorial.endEquipPageClickFuncForTutorial == null)
-            {
-                return StartEquipTutorial(tutorial, book);
-            }
+            bool equipTutorial = EquipTutorialPending(tutorial);
             // Same sequence as UIInvenEquipPageSlot.OnClickEquipButton.
             Singleton<LibraryQuestManager>.Instance.OnEquipBook(UI.UIController.Instance.CurrentSephirah, unit, book);
             bool deckShrank = unit.EquipBookForUI(book, false, false);
@@ -975,37 +1052,64 @@ namespace RuinaMCP.Game
             return new JsonObject { { "ok", true }, { "key_page", book.GetName() }, { "bookmarked", book.GetBookMarkState() } };
         }
 
-        public static JsonObject AddToDeck(string cardIdText, int count)
+        /// <summary>
+        /// The search of the agent's last get_inventory kind=combat_pages call, or null if it had none. add_to_deck
+        /// types it in the game's search bar to show a page found that way, as a player would search for it.
+        /// </summary>
+        private static string _lastPageSearch;
+
+        /// <summary>
+        /// add_to_deck as steps for MainThread.Poll. A player has to see a page in the list before clicking it, so
+        /// the list shows it first: by typing the agent's last search in the search bar if that found it, else by
+        /// scrolling to it, then each copy goes in with a short pause after it. A page already on screen goes in at
+        /// once. The tool returns once all of that has played, so the agent sees none of it.
+        /// </summary>
+        public static Func<Step<JsonObject>> AddToDeckSteps(string cardIdText, int count)
+        {
+            return UiAnimation.Steps(done => AddToDeckRun(cardIdText, count, done));
+        }
+
+        private static IEnumerator<int> AddToDeckRun(string cardIdText, int count, Action<JsonObject> done)
         {
             UnitDataModel unit = RequireOpenEditor(Editor.Deck);
             LorId cardId = SelectStanceDeck(unit, cardIdText, out int? stance);
             DiceCardXmlInfo xml = ItemXmlDataList.instance.GetCardItem(cardId, false) ?? throw new ToolException("No combat page with id " + GameAccess.IdText(cardId) + ".");
             int added = 0;
-            string stop = null;
-            for (int i = 0; i < count; i++)
+            string stop = count > 0 ? WhyNotAddable(unit, xml, cardId) : null;
+            if (count > 0 && stop == null)
             {
-                // Same checks as UIEquipDeckCardList.InsertCardSlot.
-                if (!xml.optionList.Contains(CardOption.Basic) && Singleton<InventoryModel>.Instance.GetCardCount(cardId) <= 0)
+                UIInvenCardListScroll list = PageListView.Find();
+                if (list != null && !PageListView.OnScreen(list, cardId))
                 {
-                    stop = "no unequipped copies left";
-                    break;
+                    IEnumerator<int> show = ShowPageInList(list, cardId, xml);
+                    while (show.MoveNext())
+                    {
+                        yield return show.Current;
+                    }
                 }
-                if (unit.GetDeck().Count >= unit.GetDeckSize())
+                for (int i = 0; i < count; i++)
                 {
-                    stop = "deck is full (" + unit.GetDeckSize() + ")";
-                    break;
+                    if (!DeckEditorOpen() || UI.UIController.Instance.CurrentUnit != unit)
+                    {
+                        stop = "the deck editor closed";
+                        break;
+                    }
+                    stop = i > 0 ? WhyNotAddable(unit, xml, cardId) : null;
+                    if (stop != null)
+                    {
+                        break;
+                    }
+                    CardEquipState state = unit.AddCardInDeckFromInventory(xml);
+                    if (state != CardEquipState.Equippable)
+                    {
+                        stop = Explain(state);
+                        break;
+                    }
+                    added++;
+                    SaveAndRefresh(unit, deckEdit: true);
+                    PageListView.GhostIntoDeck(PageListView.Find(), cardId);
+                    yield return UiAnimation.PauseMs;
                 }
-                CardEquipState state = unit.AddCardInDeckFromInventory(xml);
-                if (state != CardEquipState.Equippable)
-                {
-                    stop = Explain(state);
-                    break;
-                }
-                added++;
-            }
-            if (added > 0)
-            {
-                SaveAndRefresh(unit, deckEdit: true);
             }
             var r = new JsonObject { { "librarian", unit.name }, { "added", added }, { "deck_size", unit.GetDeck().Count + "/" + unit.GetDeckSize() } };
             AddStance(r, stance);
@@ -1013,26 +1117,124 @@ namespace RuinaMCP.Game
             {
                 r["stopped_because"] = stop;
             }
-            return r;
+            done(r);
         }
 
-        public static JsonObject RemoveFromDeck(string cardIdText, int count)
+        /// <summary>Same checks as UIEquipDeckCardList.InsertCardSlot, before the model's own (AddCardInDeckFromInventory).</summary>
+        private static string WhyNotAddable(UnitDataModel unit, DiceCardXmlInfo xml, LorId cardId)
+        {
+            if (!xml.optionList.Contains(CardOption.Basic) && Singleton<InventoryModel>.Instance.GetCardCount(cardId) <= 0)
+            {
+                return "no unequipped copies left";
+            }
+            if (unit.GetDeck().Count >= unit.GetDeckSize())
+            {
+                return "deck is full (" + unit.GetDeckSize() + ")";
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// Brings a page into view in the page list. If the agent's last get_inventory search found the page and
+        /// the game's own search would list it too (the two searches differ), the search goes in the search bar a
+        /// letter at a time (UiAnimation.KeystrokeMs each), then Enter. If only an earlier search in the bar hides the
+        /// page, the bar is erased the same way, then Enter. Then, if the page still isn't on screen, the list scrolls
+        /// to it (UiAnimation.ScrollMs). Either way the page then stays on screen for UiAnimation.PauseMs.
+        /// A page the filters hide can't be shown; it's added without this.
+        /// </summary>
+        private static IEnumerator<int> ShowPageInList(UIInvenCardListScroll list, LorId id, DiceCardXmlInfo xml)
+        {
+            string search = _lastPageSearch;
+            if (search != null && Matches(xml.Name, search) && PageListView.SearchText(list) != search
+                && PageListView.SearchWouldList(list, id, search))
+            {
+                for (int n = 1; n <= search.Length; n++)
+                {
+                    PageListView.TypeSearch(list, search.Substring(0, n));
+                    yield return UiAnimation.KeystrokeMs;
+                    if (list == null)
+                    {
+                        yield break;
+                    }
+                }
+                PageListView.SubmitSearch(list);
+                if (PageListView.OnScreen(list, id))
+                {
+                    yield return UiAnimation.PauseMs;
+                    yield break;
+                }
+            }
+            string shown = PageListView.SearchText(list);
+            if (PageListView.IndexOf(list, id) < 0 && shown.Length > 0 && PageListView.SearchWouldList(list, id, ""))
+            {
+                // Only the search bar hides the page (an earlier search): erase it a letter at a time, then Enter.
+                for (int n = shown.Length - 1; n >= 0; n--)
+                {
+                    PageListView.TypeSearch(list, shown.Substring(0, n));
+                    yield return UiAnimation.KeystrokeMs;
+                    if (list == null)
+                    {
+                        yield break;
+                    }
+                }
+                PageListView.SubmitSearch(list);
+                if (PageListView.OnScreen(list, id))
+                {
+                    yield return UiAnimation.PauseMs;
+                    yield break;
+                }
+            }
+            bool scrolled = false;
+            IEnumerator<int> scroll = PageListView.ScrollIntoView(list, id, s => scrolled = s);
+            while (scroll.MoveNext())
+            {
+                yield return scroll.Current;
+            }
+            if (!scrolled)
+            {
+                yield break;
+            }
+            yield return UiAnimation.PauseMs;
+        }
+
+        /// <summary>
+        /// remove_from_deck as steps for MainThread.Poll: each copy comes out as a player's click on it in the deck
+        /// does, its copy floating back to the page list (UIEquipDeckCardList.RemoveCardSlot), with a pause after it.
+        /// </summary>
+        public static Func<Step<JsonObject>> RemoveFromDeckSteps(string cardIdText, int count)
+        {
+            return UiAnimation.Steps(done => RemoveFromDeckRun(cardIdText, count, done));
+        }
+
+        private static IEnumerator<int> RemoveFromDeckRun(string cardIdText, int count, Action<JsonObject> done)
         {
             UnitDataModel unit = RequireOpenEditor(Editor.Deck);
             LorId cardId = SelectStanceDeck(unit, cardIdText, out int? stance);
             DiceCardXmlInfo xml = ItemXmlDataList.instance.GetCardItem(cardId, false) ?? throw new ToolException("No combat page with id " + GameAccess.IdText(cardId) + ".");
             int removed = 0;
-            for (int i = 0; i < count && unit.RemoveCardInDeck(xml); i++)
+            for (int i = 0; i < count; i++)
             {
+                if (!DeckEditorOpen() || UI.UIController.Instance.CurrentUnit != unit)
+                {
+                    break;
+                }
+                // Where the deck draws the page, before the removal redraws the deck.
+                UIEquipDeckCardList deck = PageListView.FindDeck();
+                UIOriginCardSlot slot = PageListView.SlotShowing(deck, cardId);
+                DiceCardItemModel page = slot != null ? slot.CardModel : null;
+                UnityEngine.Vector3 from = slot != null ? slot.transform.position : UnityEngine.Vector3.zero;
+                if (!unit.RemoveCardInDeck(xml))
+                {
+                    break;
+                }
                 removed++;
-            }
-            if (removed > 0)
-            {
                 SaveAndRefresh(unit, deckEdit: true);
+                PageListView.GhostOutOfDeck(deck, page, from);
+                yield return UiAnimation.PauseMs;
             }
             var r = new JsonObject { { "librarian", unit.name }, { "removed", removed }, { "deck_size", unit.GetDeck().Count + "/" + unit.GetDeckSize() } };
             AddStance(r, stance);
-            return r;
+            done(r);
         }
 
         public static JsonObject ClearDeck()
@@ -1166,12 +1368,9 @@ namespace RuinaMCP.Game
             return decks;
         }
 
-        /// <summary>Frames the screen gets to draw after each + press, so the burn list visibly fills up.</summary>
-        private const int BurnFramesPerBook = 5;
-
         /// <summary>
         /// Burns books as a player does on the book-burning screen, one step per frame (for MainThread.Poll): press
-        /// each book's + (UIInvenFeedBookSlot.OnClickPlus) once per copy, letting the screen draw for a few frames after
+        /// each book's + (UIInvenFeedBookSlot.OnClickPlus) once per copy, letting the screen show it for UiAnimation.BurnPerBookMs after
         /// each, then press Burn Books (UIBookPanel.ButtonDownFeedBook), which burns, plays the burning animation and
         /// opens the result screen (UIGachaResultPopup). The step returns what came out.
         /// </summary>
@@ -1181,7 +1380,7 @@ namespace RuinaMCP.Game
             UIBookPanel panel = null;
             LibraryFloorModel floor = null;
             int total = 0;
-            int waitFrames = 0;
+            float waitUntil = -1f;
             return () =>
             {
                 if (panel == null)
@@ -1203,9 +1402,8 @@ namespace RuinaMCP.Game
                     panel.OnClickAllReleaseButton();
                     throw new ToolException("The book-burning screen changed while the books were being added. Nothing was burned.");
                 }
-                if (waitFrames > 0)
+                if (UiAnimation.Now < waitUntil)
                 {
-                    waitFrames--;
                     return Step<JsonObject>.Wait;
                 }
                 if (queue.Count > 0)
@@ -1217,7 +1415,7 @@ namespace RuinaMCP.Game
                         return new Step<JsonObject>(PressFirstPlus(panel, id));
                     }
                     PressPlus(panel, id);
-                    waitFrames = BurnFramesPerBook;
+                    waitUntil = UiAnimation.Now + UiAnimation.BurnPerBookMs / 1000f;
                     return Step<JsonObject>.Wait;
                 }
                 panel.ButtonDownFeedBook();
@@ -1541,8 +1739,121 @@ namespace RuinaMCP.Game
             return new JsonObject { { "ok", true }, { "playing", ChapterStories.Play(timeline, chapter, part) } };
         }
 
+        /// <summary>
+        /// send_invitation with books, as steps for MainThread.Poll. Every check runs first, so a refused or dry run
+        /// shows nothing. Then the books go on the invitation left to right as a player puts them there: the slot is
+        /// clicked (UIInvitationBookSlot.OnPointerClick, which opens the book list), the book is picked from the list
+        /// (UIInvitationPanel.ApplySlotIdByDropBookInv), and the slot plays its flip (the "Full" trigger) before the
+        /// next. Books already on the table that don't belong are taken off first. Then the invitation is sent.
+        /// </summary>
+        public static Func<Step<JsonObject>> SendInvitationSteps(List<LorId> bookIds, bool dryRun, bool workshop, string workshopStage)
+        {
+            return UiAnimation.Steps(done => SendInvitationRun(bookIds, dryRun, workshop, workshopStage, done));
+        }
+
+        /// <summary>After a slot is clicked, while the book list shows, before the book is picked.</summary>
+        private const int InvitationListMs = 150;
+
+        /// <summary>After a book goes on the table, so its slot's flip plays out before the next.</summary>
+        private const int InvitationFlipMs = 400;
+
+        private static IEnumerator<int> SendInvitationRun(List<LorId> bookIds, bool dryRun, bool workshop, string workshopStage, Action<JsonObject> done)
+        {
+            JsonObject checkedResult = CheckInvitation(bookIds, dryRun, workshop, workshopStage, out StageClassInfo stage, out List<DropBookXmlInfo> books);
+            if (stage == null)
+            {
+                done(checkedResult);
+                yield break;
+            }
+            UI.UIController ui = UI.UIController.Instance;
+            UIInvitationPanel invitation = ui.GetUIPanel(UIPanelType.Invitation) as UIInvitationPanel;
+            UIInvitationRightMainPanel right = invitation?.InvRightMainPanel;
+            List<UIInvitationBookSlot> slots = right?.invitationbookSlots?.FindAll(x => x != null && x.gameObject.activeInHierarchy);
+            if (slots != null && slots.Count >= bookIds.Count)
+            {
+                // Left to right as the table shows them.
+                slots.Sort((a, b) => a.transform.position.x.CompareTo(b.transform.position.x));
+                bool fixedSlots = invitation.CurrentApplyState != InvitationApply_State.Normal;
+                List<LorId> onTable = slots.ConvertAll(x => x.Appliedbookid);
+                bool already = true;
+                for (int i = 0; i < slots.Count; i++)
+                {
+                    LorId want = i < bookIds.Count ? bookIds[i] : LorId.None;
+                    already &= fixedSlots ? true : onTable[i] == want;
+                }
+                if (fixedSlots)
+                {
+                    // A timeline reception's slots each want one book: the books go into the slots that want them.
+                    already = bookIds.TrueForAll(id => slots.Exists(x => x.Appliedbookid == id));
+                }
+                if (!already)
+                {
+                    if (!fixedSlots)
+                    {
+                        // Take off what's on the table first (a right click on a slot: RightSelectedBook), right to left.
+                        for (int i = slots.Count - 1; i >= 0; i--)
+                        {
+                            if (slots[i].AppliedBook != null)
+                            {
+                                RequireInvitationScreen(invitation);
+                                right.RightSelectedBook(slots[i]);
+                                yield return UiAnimation.PauseMs;
+                            }
+                        }
+                    }
+                    var used = new HashSet<UIInvitationBookSlot>();
+                    for (int i = 0; i < bookIds.Count; i++)
+                    {
+                        LorId id = bookIds[i];
+                        UIInvitationBookSlot slot = fixedSlots
+                            ? slots.Find(x => !used.Contains(x) && x.NeedBookId == id)
+                            : slots[i];
+                        if (slot == null)
+                        {
+                            continue;
+                        }
+                        used.Add(slot);
+                        if (fixedSlots && slot.Appliedbookid == id)
+                        {
+                            continue;
+                        }
+                        RequireInvitationScreen(invitation);
+                        // The click on the slot opens the book list for it.
+                        right.LeftSelectedBook(slot);
+                        yield return InvitationListMs;
+                        RequireInvitationScreen(invitation);
+                        // Picking the book puts it in the slot (its flip plays) and closes the list.
+                        invitation.ApplySlotIdByDropBookInv(id);
+                        yield return InvitationFlipMs;
+                    }
+                }
+            }
+            RequireInvitationScreen(invitation);
+            done(Dispatch(ui, stage, books, checkedResult));
+        }
+
+        private static void RequireInvitationScreen(UIInvitationPanel invitation)
+        {
+            if (GameAccess.SceneName() != "library" || UI.UIController.Instance.CurrentUIPhase != UIPhase.Invitation || invitation == null || Flow.PopupOpen())
+            {
+                throw new ToolException("The Invitation screen changed while the books were being put on the table. Nothing was sent.");
+            }
+        }
+
         public static JsonObject SendInvitation(List<LorId> bookIds, bool dryRun, bool workshop, string workshopStage)
         {
+            JsonObject result = CheckInvitation(bookIds, dryRun, workshop, workshopStage, out StageClassInfo stage, out List<DropBookXmlInfo> books);
+            return stage == null ? result : Dispatch(UI.UIController.Instance, stage, books, result);
+        }
+
+        /// <summary>
+        /// send_invitation's checks. Returns the result so far; 'stage' is set only when the invitation can go
+        /// (otherwise the result is a dry run's or a Workshop list's answer).
+        /// </summary>
+        private static JsonObject CheckInvitation(List<LorId> bookIds, bool dryRun, bool workshop, string workshopStage, out StageClassInfo sendStage, out List<DropBookXmlInfo> sendBooks)
+        {
+            sendStage = null;
+            sendBooks = null;
             UI.UIController ui = UI.UIController.Instance;
             if (GameAccess.SceneName() != "library" || ui.CurrentUIPhase != UIPhase.Invitation)
             {
@@ -1613,6 +1924,14 @@ namespace RuinaMCP.Game
             {
                 throw new ToolException("The Reverberation Ensemble is in progress; its battles start from the library's floors (start_ensemble_battle).");
             }
+            sendStage = stage;
+            sendBooks = books;
+            return result;
+        }
+
+        /// <summary>What UIInvitationRightMainPanel.ConfirmSendInvitation does once the books are on the table.</summary>
+        private static JsonObject Dispatch(UI.UIController ui, StageClassInfo stage, List<DropBookXmlInfo> books, JsonObject result)
+        {
             Singleton<LibraryQuestManager>.Instance.OnSendInvitation(stage.id);
             ui.PrepareBattle(stage, books);
             UISoundManager.instance.PlayEffectSound(UISoundType.Ui_Invite);
@@ -2068,6 +2387,15 @@ namespace RuinaMCP.Game
             return PhaseIs(UIPhase.Librarian, UIPhase.Librarian_CardList, UIPhase.Main_ItemList, UIPhase.BattleSetting);
         }
 
+        /// <summary>
+        /// Screens whose librarian list draws each librarian's figure: a floor's screen (its list's portraits) and the
+        /// screens get_librarian works on.
+        /// </summary>
+        public static bool LibrarianFiguresOpen()
+        {
+            return PhaseIs(UIPhase.Sephirah) || LibrarianScreenOpen();
+        }
+
         public static bool ReceptionsScreenOpen()
         {
             return PhaseIs(UIPhase.Invitation);
@@ -2254,7 +2582,14 @@ namespace RuinaMCP.Game
                 if (ui.CurrentUIPhase == UIPhase.BattleSetting && ui.GetUIPanel(UIPanelType.BattleSetting) is UIBattleSettingPanel setting)
                 {
                     setting.InfoRightPanel.RefreshEquipedCards();
-                    setting.UpdateEditPanel();
+                    // Not after a deck edit: UpdateEditPanel rebuilds the combat page tab (UISettingCardInvenPanel.SetData),
+                    // which scrolls the page list back to the top and re-inits the deck panel, cutting off its floating
+                    // copy. A player's click only redraws (UIEquipDeckCardList.InsertCardSlot: RefreshCardSlotsByInven and
+                    // the deck panel's RefreshAll), as the loops above already do.
+                    if (!deckEdit)
+                    {
+                        setting.UpdateEditPanel();
+                    }
                 }
             }
             catch (Exception e)

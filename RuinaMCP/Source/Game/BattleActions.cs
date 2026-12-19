@@ -45,26 +45,24 @@ namespace RuinaMCP.Game
         }
 
         /// <summary>
-        /// Frames the screen gets to draw after play_card places a page, before the tool returns: a stand-in for the
-        /// time a player's two clicks take, so a page placed and combat started at once still shows on screen first.
+        /// play_card as steps for MainThread.Poll: place the page, then wait UiAnimation.PlayCardMs (a stand-in for
+        /// the time a player's two clicks take) before the tool returns.
         /// </summary>
-        private const int PlayCardFrames = 5;
-
-        /// <summary>play_card as steps for MainThread.Poll: place the page, then wait PlayCardFrames frames.</summary>
         public static Func<Step<JsonObject>> PlayCardSteps(int librarianId, int die, int handle, int targetId, int targetDie)
         {
             JsonObject result = null;
-            int waitFrames = 0;
+            float waitUntil = 0f;
             return () =>
             {
                 if (result == null)
                 {
                     result = PlayCard(librarianId, die, handle, targetId, targetDie);
-                    waitFrames = PlayCardFrames;
+                    // The wait also spans at least the next frame, so the placed page is drawn.
+                    waitUntil = UiAnimation.Now + UiAnimation.PlayCardMs / 1000f;
+                    return Step<JsonObject>.Wait;
                 }
-                if (waitFrames > 0)
+                if (UiAnimation.Now < waitUntil)
                 {
-                    waitFrames--;
                     return Step<JsonObject>.Wait;
                 }
                 return new Step<JsonObject>(result);

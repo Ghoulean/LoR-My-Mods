@@ -36,6 +36,11 @@
       <HintPath>$(ManagedDir)\Unity.TextMeshPro.dll</HintPath>
       <Private>false</Private>
     </Reference>
+    <!-- Animator: the deck editor's floating page copy (add_to_deck / remove_from_deck). -->
+    <Reference Include="UnityEngine.AnimationModule">
+      <HintPath>$(ManagedDir)\UnityEngine.AnimationModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
     <!-- VideoPlayer, referenced by the opening/logo controllers. -->
     <Reference Include="UnityEngine.VideoModule">
       <HintPath>$(ManagedDir)\UnityEngine.VideoModule.dll</HintPath>

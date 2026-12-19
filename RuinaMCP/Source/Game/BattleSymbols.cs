@@ -60,41 +60,119 @@ namespace RuinaMCP.Game
             };
         }
 
-        public static JsonObject Equip(int symbolId)
+        /// <summary>
+        /// equip_battle_symbol as steps for MainThread.Poll, played as a player's clicks: the slot's symbol picker
+        /// opens (UILibrarianAppearanceInfoPanel.OnClickGift), the picker pages down to the symbol if it isn't in
+        /// view (UIGiftInventory.OnScroll, its arrow buttons, spread over UiAnimation.ScrollMs), the symbol is
+        /// clicked (UIGiftInventory.OnClickGiftSlot) and the picker closes (OnClickCloseInven), with pauses
+        /// between. A symbol that can't be equipped, or is already, fails or returns at once, with no animation.
+        /// </summary>
+        public static Func<Step<JsonObject>> EquipSteps(int symbolId)
+        {
+            return UiAnimation.Steps(done => EquipRun(symbolId, done));
+        }
+
+        /// <summary>Wait after the picker opens, before it pages or the symbol is clicked.</summary>
+        private const int OpenPauseMs = 100;
+
+        private static IEnumerator<int> EquipRun(int symbolId, Action<JsonObject> done)
         {
             UILibrarianAppearanceInfoPanel panel = RequirePanel();
             UnitDataModel unit = panel.unitData;
             GiftModel gift = unit.giftInventory.GetGifts().Find(g => g.GetGiftClassInfoId() == symbolId)
                 ?? throw new ToolException("This librarian has no battle symbol " + symbolId + ". See get_battle_symbols.");
-            if (gift.ClassInfo.Position == GiftPosition.None)
+            GiftPosition position = gift.ClassInfo.Position;
+            if (position == GiftPosition.None || gift.ClassInfo.NoAppear)
             {
-                throw new ToolException("This symbol has no slot, so the symbol picker doesn't offer it.");
+                throw new ToolException("The symbol picker doesn't offer this symbol, so it can't be equipped.");
             }
             if (unit.giftInventory.GetEquippedList().Contains(gift))
             {
-                return new JsonObject { { "ok", true }, { "note", "already equipped" } };
+                done(new JsonObject { { "ok", true }, { "note", "already equipped" } });
+                yield break;
             }
-            GiftModel replaced = unit.giftInventory.GetEquippedList().Find(g => g.ClassInfo.Position == gift.ClassInfo.Position);
-            if (!unit.giftInventory.Equip(gift))
+            UIGiftPreviewSlot preview = PreviewSlots(panel)[(int)position];
+            if (preview == null || preview.isDisabled)
+            {
+                throw new ToolException("The " + SlotName(position) + " slot isn't available now.");
+            }
+            GiftModel replaced = unit.giftInventory.GetEquippedList().Find(g => g.ClassInfo.Position == position);
+            UIGiftInventory picker = panel.giftInventory;
+
+            // Open the slot's picker. A click on the slot whose picker is already open would close it instead.
+            if (picker.isActive && panel.currentGiftPreviewSlot == preview)
+            {
+                picker.SetGiftData(preview);
+            }
+            else
+            {
+                panel.OnClickGift(preview);
+            }
+            yield return OpenPauseMs;
+
+            // Page down until the symbol is in view, as pressing the down arrow does.
+            List<GiftModel> listed = PickerList(picker);
+            int index = listed.IndexOf(gift);
+            int visible = PickerSlots(picker).Count;
+            int presses = index - visible + 1;
+            if (presses > 0)
+            {
+                int perPress = UiAnimation.ScrollMs / presses;
+                for (int i = 0; i < presses; i++)
+                {
+                    if (!Unchanged(panel, unit, picker))
+                    {
+                        throw new ToolException("The screen changed while the symbol picker was paging. Nothing was equipped.");
+                    }
+                    picker.OnScroll(2);
+                    yield return perPress;
+                }
+                yield return UiAnimation.PauseMs;
+            }
+
+            if (!Unchanged(panel, unit, picker))
+            {
+                throw new ToolException("The screen changed before the symbol was clicked. Nothing was equipped.");
+            }
+            UIGiftInvenSlot slot = PickerSlots(picker).Find(x => x != null && x.gameObject.activeInHierarchy && x.giftData == gift);
+            if (slot != null)
+            {
+                // The click on the symbol: equips it, redraws the slot and the librarian, refreshes the picker.
+                picker.OnClickGiftSlot(slot);
+            }
+            else if (unit.giftInventory.Equip(gift))
+            {
+                panel.OnChangeGift(position);
+            }
+            if (!unit.giftInventory.GetEquippedList().Contains(gift))
             {
                 throw new ToolException("The game refused to equip this symbol. Nothing changed.");
             }
-            AfterChange(panel, unit, gift.ClassInfo.Position);
-            if (!PlatformManager.Instance.AchievementUnlocked(AchievementEnum.GIFT_EQUIP))
+            Singleton<SaveManager>.Instance.SavePlayData(1, false);
+            yield return UiAnimation.PauseMs;
+
+            if (picker != null && picker.isActive)
             {
-                PlatformManager.Instance.UnlockAchievement(AchievementEnum.GIFT_EQUIP);
-            }
-            if (!PlatformManager.Instance.AchievementUnlocked(AchievementEnum.GIFT_EQUIP_ALL) && unit.giftInventory.GetEquippedList().Count >= 9)
-            {
-                PlatformManager.Instance.UnlockAchievement(AchievementEnum.GIFT_EQUIP_ALL);
+                picker.OnClickCloseInven();
             }
             var result = new JsonObject { { "ok", true }, { "equipped", SymbolJson(gift) } };
             if (replaced != null)
             {
                 result["replaced"] = StateReader.Clean(replaced.GetName());
             }
-            return result;
+            done(result);
         }
+
+        private static bool Unchanged(UILibrarianAppearanceInfoPanel panel, UnitDataModel unit, UIGiftInventory picker)
+        {
+            return OpenPanel() == panel && panel.unitData == unit && picker != null && picker.isActive;
+        }
+
+        private static readonly HarmonyLib.AccessTools.FieldRef<UIGiftInventory, List<GiftModel>> PickerList =
+            HarmonyLib.AccessTools.FieldRefAccess<UIGiftInventory, List<GiftModel>>("giftListData");
+
+        private static readonly HarmonyLib.AccessTools.FieldRef<UIGiftInventory, List<UIGiftInvenSlot>> PickerSlots =
+            HarmonyLib.AccessTools.FieldRefAccess<UIGiftInventory, List<UIGiftInvenSlot>>("giftSlotList");
 
         public static JsonObject Unequip(string slot)
         {

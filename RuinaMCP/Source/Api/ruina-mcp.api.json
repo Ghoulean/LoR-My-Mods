@@ -1,6 +1,6 @@
 {
     "$comment": "The RuinaMCP API: the server instructions and every tool's name, description, annotations and input schema, in the shape MCP's tools/list returns. Embedded in the DLL; handlers are bound by tool name in Game/Tools.cs and Game/GeneralTools.cs. Arguments are validated against inputSchema (and 'default' values filled in) before a handler runs. Text here describes the interface only: agents learn the game itself from the game.",
-    "instructions": "You are playing Library of Ruina through this server. This server only tells you how to see the game and give it input; learn how the game works the way a player does, from its tutorials, its on-screen text and trying things.\nStart with get_game_state: 'awaiting' says what kind of input the game is waiting for, 'hint' says which tools give it, 'tools_now' lists the tools that apply. awaiting=busy -> wait_for_input. awaiting=ui -> use the screen's own tools in tools_now when there are any ('popup' and 'title_menu' in the state have theirs; while 'overlay' names an open game window, only get_screen and click reach it). Otherwise get_screen lists every clickable element and the visible text; click(id) presses one; hover shows tooltips; back is right-click; escape is Esc. awaiting=story -> advance, fast_forward_story or skip_story (watch_opening for the opening movie). Other awaiting values have their own tools, listed in tools_now.\nTools whose names start with get_ read information the game's screens show; the other tools act like the game's own buttons. Tool errors say what was refused and leave the game unchanged.\nTo see the game, use the tools made for it: get_image shows a picture another tool kept, by its image_id (fast_forward_story keeps one when a line brings a new illustration or changes a character's look); in battle, while choosing pages, get_keypage_appearance shows one unit alone as it looks now, which shows a change of form that the state gives only as a new name. Use take_screenshot as a fallback, when neither the state, get_screen nor these tools show what you need, or to capture a striking moment; the other tools give more exact information.",
+    "instructions": "You are playing Library of Ruina through this server. This server only tells you how to see the game and give it input; learn how the game works the way a player does, from its tutorials, its on-screen text and trying things.\nStart with get_game_state: 'awaiting' says what kind of input the game is waiting for, 'hint' says which tools give it, 'tools_now' lists the tools that apply. awaiting=busy -> wait_for_input. awaiting=ui -> use the screen's own tools in tools_now when there are any ('popup' and 'title_menu' in the state have theirs; while 'overlay' names an open game window, only get_screen and click reach it). Otherwise get_screen lists every clickable element and the visible text; click(id) presses one; hover shows tooltips; back is right-click; escape is Esc. awaiting=story -> advance, fast_forward_story or skip_story (watch_opening for the opening movie). Other awaiting values have their own tools, listed in tools_now.\nTools whose names start with get_ read information the game's screens show; the other tools act like the game's own buttons. Tool errors say what was refused and leave the game unchanged.\nTo see the game, use the tools made for it: get_image shows a picture another tool kept, by its image_id (fast_forward_story keeps one when a line brings a new illustration or changes a character's look); in battle, while choosing pages, get_keypage_appearance shows one unit alone as it looks now, which shows a change of form that the state gives only as a new name; in the library, get_librarian_appearance shows one librarian alone as the library draws them. Use take_screenshot as a fallback, when neither the state, get_screen nor these tools show what you need, or to capture a striking moment; the other tools give more exact information.",
     "$comment_defs": "Shared schema pieces, referenced as {\"$ref\": \"#/$defs/name\"} and expanded when the file is loaded.",
     "$defs": {
         "die": {
@@ -682,6 +682,28 @@
                 "type": "object",
                 "properties": { "unit_id": { "type": "integer", "description": "A unit's id from battle.librarians or battle.enemies." } },
                 "required": [ "unit_id" ],
+                "additionalProperties": false
+            }
+        },
+        {
+            "name": "get_librarian_appearance",
+            "description": "In the library: a PNG of one librarian alone as the library draws them (key page outfit, customized look and equipped battle symbols, standing), on a transparent background. Works on screens with a librarian list (a floor's screen, a librarian's screen, their key page or combat page screen, reception setup), for the librarians that list shows; locked librarians aren't shown.",
+            "annotations": { "readOnlyHint": true },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "floor": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "Floor name, as get_library or library.open_librarian give it, e.g. Malkuth."
+                    },
+                    "slot": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "description": "Librarian slot on that floor (0 = the patron librarian)."
+                    }
+                },
+                "required": [ "floor", "slot" ],
                 "additionalProperties": false
             }
         },
@@ -1765,7 +1787,7 @@
         },
         {
             "name": "equip_battle_symbol",
-            "description": "The Librarian Info tab's symbol picker: equips one of the open librarian's symbols in its slot, replacing what was there.",
+            "description": "The Librarian Info tab's symbol picker: equips one of the open librarian's symbols in its slot, replacing what was there. Plays out as a player's clicks (the slot's picker opens, pages to the symbol, the symbol is clicked, the picker closes) and returns once that is done.",
             "annotations": { "readOnlyHint": false },
             "inputSchema": {
                 "type": "object",
@@ -1837,7 +1859,7 @@
         },
         {
             "name": "open_customization",
-            "description": "The Librarian Info tab's Customize button: opens Customize Librarian for the open librarian. Returns what get_customization returns.",
+            "description": "The Librarian Info tab's Customize button: opens Customize Librarian for the open librarian. Offered only while the button is clickable: the game greys it out for some librarians (such as Roland) and while their items are locked. Returns what get_customization returns.",
             "annotations": { "readOnlyHint": false, "idempotentHint": true },
             "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
             "outputSchema": {
@@ -2101,7 +2123,7 @@
         },
         {
             "name": "set_customization",
-            "description": "Changes the Customize Librarian preview, as the window's panels do; nothing is kept until close_customization(save=true). Arguments left out stay as they are, and every argument is checked before any is applied. Returns what get_customization returns.",
+            "description": "Changes the Customize Librarian preview, as the window's panels do; nothing is kept until close_customization(save=true). Arguments left out stay as they are, and every argument is checked before any is applied. The changes play out as a player's clicks in the window, section by section, and the tool returns once they have (a few seconds; longer for long typed lines). Returns what get_customization returns.",
             "annotations": { "readOnlyHint": false, "idempotentHint": true },
             "inputSchema": {
                 "type": "object",
@@ -2530,12 +2552,12 @@
         },
         {
             "name": "attribution_toggle_passive",
-            "description": "Clicks a donor book's passive in the Passive Attribution window: attributes it to the first empty slot, or takes it back if already attributed.",
+            "description": "Clicks a donor book's passive in the Passive Attribution window: attributes it to the first empty slot, or takes it back if already attributed. A key page from the window's book list that isn't a donor yet is added as one first, as clicking it does; if the passive can't be attributed, nothing changes.",
             "annotations": { "readOnlyHint": false },
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "donor_instance_id": { "type": "integer", "description": "The donor book's instance_id." },
+                    "donor_instance_id": { "type": "integer", "description": "A donor book's instance_id, or a book's from get_passive_attribution's books." },
                     "passive_id": { "type": "string", "minLength": 1, "description": "From get_passive_attribution." }
                 },
                 "required": [ "donor_instance_id", "passive_id" ],
@@ -2545,7 +2567,8 @@
                 "type": "object",
                 "properties": {
                     "ok": { "type": "boolean", "description": "True when the action was carried out." },
-                    "cost": { "type": "string", "description": "'used/max'." }
+                    "cost": { "type": "string", "description": "'used/max'." },
+                    "donor_added": { "type": "string", "description": "The book added as a donor for this passive, when it wasn't one yet." }
                 }
             }
         },
@@ -2686,7 +2709,7 @@
         },
         {
             "name": "add_to_deck",
-            "description": "Add copies of a combat page from the inventory to the deck of the librarian whose combat page screen is open (or the reception setup's combat page tab), as clicking the page there does.",
+            "description": "Add copies of a combat page from the inventory to the deck of the librarian whose combat page screen is open (or the reception setup's combat page tab), as clicking the page there does. The page list first shows the page, which can change its search bar and scroll position.",
             "annotations": { "readOnlyHint": false },
             "inputSchema": {
                 "type": "object",

@@ -119,6 +119,14 @@ namespace RuinaMCP.Game
                 return ToolResult.Text(name + " (unit " + id + ") as drawn now").AddImage(png, "image/png");
             });
 
+            server.Bind("get_librarian_appearance", args =>
+            {
+                string floor = Args.Str(args, "floor");
+                int slot = Args.Int(args, "slot");
+                (string name, byte[] png) = MainThread.Run(() => UnitAppearance.CaptureLibrarian(floor, slot));
+                return ToolResult.Text(name + " (" + floor + " slot " + slot + ") as the library draws them").AddImage(png, "image/png");
+            });
+
             server.Bind("click", args =>
             {
                 int id = Args.Int(args, "id");
@@ -295,7 +303,7 @@ namespace RuinaMCP.Game
                 {
                     throw new ToolException("workshop_stage picks from the Workshop list; give it with workshop=true.");
                 }
-                return ToolResult.Json(MainThread.Run(() => Library.SendInvitation(ids, dry, workshop, workshopStage)));
+                return ToolResult.Json(MainThread.Poll(Library.SendInvitationSteps(ids, dry, workshop, workshopStage), 30));
             });
 
             server.Bind("start_ensemble_battle", args =>
@@ -325,7 +333,7 @@ namespace RuinaMCP.Game
             server.Bind("equip_key_page", args =>
             {
                 int id = Args.Int(args, "instance_id");
-                return ToolResult.Json(MainThread.Run(() => Library.EquipKeyPage(id)));
+                return ToolResult.Json(MainThread.Poll(Library.EquipKeyPageSteps(id), 30));
             });
 
             server.Bind("unequip_key_page", _ => ToolResult.Json(MainThread.Run(Library.UnequipKeyPage)));
@@ -348,7 +356,7 @@ namespace RuinaMCP.Game
             server.Bind("equip_battle_symbol", args =>
             {
                 int id = Args.Int(args, "symbol_id");
-                return ToolResult.Json(MainThread.Run(() => BattleSymbols.Equip(id)));
+                return ToolResult.Json(MainThread.Poll(BattleSymbols.EquipSteps(id), 30));
             });
 
             server.Bind("show_battle_symbol", args =>
@@ -366,7 +374,7 @@ namespace RuinaMCP.Game
                 return ToolResult.Json(MainThread.Run(() => Customization.Read(presets)));
             });
 
-            server.Bind("set_customization", args => ToolResult.Json(MainThread.Run(() => Customization.Set(args))));
+            server.Bind("set_customization", args => ToolResult.Json(MainThread.Poll(Customization.SetSteps(args), 180)));
 
             server.Bind("close_customization", args =>
             {
@@ -451,14 +459,14 @@ namespace RuinaMCP.Game
             server.Bind("attribution_toggle_book", args =>
             {
                 int id = Args.Int(args, "instance_id");
-                return ToolResult.Json(MainThread.Run(() => PassiveAttribution.ToggleBook(id)));
+                return ToolResult.Json(MainThread.Poll(PassiveAttribution.ToggleBookSteps(id), 30));
             });
 
             server.Bind("attribution_toggle_passive", args =>
             {
                 int id = Args.Int(args, "donor_instance_id");
                 string passive = Args.Str(args, "passive_id");
-                return ToolResult.Json(MainThread.Run(() => PassiveAttribution.TogglePassive(id, passive)));
+                return ToolResult.Json(MainThread.Poll(PassiveAttribution.TogglePassiveSteps(id, passive), 30));
             });
 
             server.Bind("attribution_remove_passive", args =>
@@ -500,14 +508,15 @@ namespace RuinaMCP.Game
             {
                 string card = Args.Str(args, "card_id");
                 int count = Args.Int(args, "count");
-                return ToolResult.Json(MainThread.Run(() => Library.AddToDeck(card, count)));
+                // A long search typed a letter a frame, a scroll and a pause per copy: well under the timeout.
+                return ToolResult.Json(MainThread.Poll(Library.AddToDeckSteps(card, count), 30));
             });
 
             server.Bind("remove_from_deck", args =>
             {
                 string card = Args.Str(args, "card_id");
                 int count = Args.Int(args, "count");
-                return ToolResult.Json(MainThread.Run(() => Library.RemoveFromDeck(card, count)));
+                return ToolResult.Json(MainThread.Poll(Library.RemoveFromDeckSteps(card, count), 30));
             });
 
             server.Bind("get_book_rewards", args =>

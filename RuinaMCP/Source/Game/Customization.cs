@@ -35,6 +35,19 @@ namespace RuinaMCP.Game
             return OpenPopup() ?? throw new ToolException("Customize Librarian isn't open. open_customization opens it from the Librarian Info tab.");
         }
 
+        /// <summary>
+        /// Whether the Librarian Info tab's Customize button can be clicked: shown and not greyed out. The tab greys
+        /// it out (UILibrarianAppearanceInfoPanel.SetData / SetDisabledPanel) for a librarian whose items are locked
+        /// (UnitDataModel.IsChangeItemLock) and for a floor whose panel is disabled while The Blue Reverberation's
+        /// primary battle is under way, so open_customization is offered only when this holds.
+        /// </summary>
+        public static bool ButtonClickable(UILibrarianAppearanceInfoPanel panel)
+        {
+            UICustomGraphicObject button = panel != null ? panel.button_Customize : null;
+            return button != null && button.gameObject.activeInHierarchy && button.interactable
+                && (panel.unitData == null || !panel.unitData.IsChangeItemLock());
+        }
+
         /// <summary>The Librarian Info tab's Customize button.</summary>
         public static JsonObject Open()
         {
@@ -44,9 +57,9 @@ namespace RuinaMCP.Game
             }
             UILibrarianAppearanceInfoPanel panel = BattleSymbols.OpenPanel()
                 ?? throw new ToolException("Open a librarian's Librarian Info tab first. Its Customize button opens the window.");
-            if (panel.unitData.IsChangeItemLock())
+            if (!ButtonClickable(panel))
             {
-                throw new ToolException("This librarian can't be customized now (the game locks their items).");
+                throw new ToolException("The Customize button is greyed out for this librarian, so the window can't be opened now.");
             }
             panel.OnClickCustomizeButton();
             if (OpenPopup() == null)
@@ -140,9 +153,38 @@ namespace RuinaMCP.Game
             return result;
         }
 
-        public static JsonObject Set(JsonObject args)
+        /// <summary>What one set_customization call changes, checked in full before anything is changed.</summary>
+        internal sealed class Plan
         {
-            UICustomizePopup popup = RequirePopup();
+            public string Name;
+            public int? Prefix;
+            public int? Suffix;
+            public int? FrontHair;
+            public int? BackHair;
+            public int? Eye;
+            public int? Brow;
+            public int? Mouth;
+            public Color? HairColor;
+            public Color? EyeColor;
+            public Color? SkinColor;
+            public int? Height;
+            public bool SetOutfit;
+            public BookXmlInfo Outfit;
+            public bool SetSkin;
+            public WorkshopSkinData Skin;
+            public string Appearance;
+            public Dictionary<DialogType, string> Lines;
+        }
+
+        /// <summary>set_customization as steps for MainThread.Poll: see CustomizationSteps.</summary>
+        public static Func<Step<JsonObject>> SetSteps(JsonObject args)
+        {
+            return UiAnimation.Steps(done => CustomizationSteps.Run(args, done));
+        }
+
+        /// <summary>Checks every argument of set_customization against the open window, before anything changes.</summary>
+        internal static Plan ParseSet(UICustomizePopup popup, JsonObject args)
+        {
             UnitDataModel unit = popup.SelectedUnit;
             CustomizingSavedData data = popup.previewData;
             CustomizingResourceLoader resources = Singleton<CustomizingResourceLoader>.Instance;
@@ -224,61 +266,45 @@ namespace RuinaMCP.Game
                 }
             }
 
-            UnitCustomizingData look = data.LookData;
-            if (name != null)
+            return new Plan
             {
-                // Typing a name (UICustomizeNamePanel.OnEndEditNameInputField) makes it a custom one.
-                data.NameID = -1;
-                data.Name = name;
-            }
-            if (prefix != null)
+                Name = name,
+                Prefix = prefix,
+                Suffix = suffix,
+                FrontHair = frontHair,
+                BackHair = backHair,
+                Eye = eye,
+                Brow = brow,
+                Mouth = mouth,
+                HairColor = hairColor,
+                EyeColor = eyeColor,
+                SkinColor = skinColor,
+                Height = height,
+                SetOutfit = setOutfit,
+                Outfit = outfit,
+                SetSkin = setSkin,
+                Skin = skin,
+                Appearance = appearance,
+                Lines = lines,
+            };
+        }
+
+        /// <summary>A dialogue preset whose id or text matches the line, as picking it from the list makes it, or null.</summary>
+        internal static BattleDialog PresetLine(DialogType type, string text)
+        {
+            foreach (BattleDialog d in Singleton<BattleDialogXmlList>.Instance.GetDialogPresetByType(type))
             {
-                data.PrefixID = prefix.Value;
-            }
-            if (suffix != null)
-            {
-                data.PostfixID = suffix.Value;
-            }
-            look.frontHairID = frontHair ?? look.frontHairID;
-            look.backHairID = backHair ?? look.backHairID;
-            look.eyeID = eye ?? look.eyeID;
-            look.browID = brow ?? look.browID;
-            look.mouthID = mouth ?? look.mouthID;
-            look.hairColor = hairColor ?? look.hairColor;
-            look.eyeColor = eyeColor ?? look.eyeColor;
-            look.skinColor = skinColor ?? look.skinColor;
-            if (height != null)
-            {
-                popup.clothsPanel.SetSizeData(height.Value);
-            }
-            if (setOutfit)
-            {
-                // As UICustomizeClothsPanel.OnSelectCostume / UnequipCostume: an outfit replaces a workshop skin.
-                data.customBookInfo = outfit;
-                data.WorkshopSkinData = "";
-            }
-            if (setSkin)
-            {
-                // As UICustomizeClothsPanel.OnSelectCostume(WorkshopSkinData): a skin replaces the outfit. Taking the
-                // skin off (the panel's Unequip) leaves the key page's own look.
-                data.customBookInfo = null;
-                data.WorkshopSkinData = skin != null ? skin.contentFolderIdx : "";
-            }
-            foreach (KeyValuePair<DialogType, string> line in lines)
-            {
-                SetLine(data.ScriptData, line.Key, line.Value);
-            }
-            if (setOutfit || setSkin || appearance != null)
-            {
-                // SetAppearanceButton forces the projection a page allows; a choice is then made with the buttons.
-                Traverse.Create(popup.clothsPanel).Method("SetAppearanceButton").GetValue();
-                if (appearance != null)
+                if (d.dialogID == text || d.dialogContent == text)
                 {
-                    popup.clothsPanel.OnClickGenderAppearanceForMale(appearance == "b");
+                    return d;
                 }
             }
-            Redraw(popup);
-            return Read(false);
+            return null;
+        }
+
+        internal static string DialogueKey(DialogType type)
+        {
+            return DialogueKeys[(int)type];
         }
 
         /// <summary>Apply (save=true) or leave without keeping the changes.</summary>
@@ -298,51 +324,6 @@ namespace RuinaMCP.Game
                 popup.OnClickExit();
             }
             return new JsonObject { { "ok", OpenPopup() == null }, { "saved", save && changed }, { "discarded", !save && changed } };
-        }
-
-        private static void SetLine(BattleDialogueModel script, DialogType type, string text)
-        {
-            // A line that matches a preset is that preset, as picking it from the list makes it; other text is custom
-            // (UICustomizeScriptPanel.OnEndEditDialog, which writes "···" for an empty line).
-            foreach (BattleDialog d in Singleton<BattleDialogXmlList>.Instance.GetDialogPresetByType(type))
-            {
-                if (d.dialogID == text || d.dialogContent == text)
-                {
-                    script.SetDialogById(type, d.dialogID);
-                    return;
-                }
-            }
-            script.SetDialogByCustom(type, string.IsNullOrEmpty(text) ? "···" : text);
-        }
-
-        /// <summary>Redraws the preview and whichever panel is showing, so the screen matches the data.</summary>
-        private static void Redraw(UICustomizePopup popup)
-        {
-            popup.UpdatePreview();
-            // The name and hair panels' Show returns at once while they show, so they're hidden first; each Hide only
-            // deactivates the panel.
-            if (popup.namePanel.gameObject.activeSelf)
-            {
-                popup.namePanel.Hide();
-                popup.namePanel.Show();
-            }
-            if (popup.hairPanel.gameObject.activeSelf)
-            {
-                popup.hairPanel.Hide();
-                popup.hairPanel.Show();
-            }
-            if (popup.facePanel.gameObject.activeSelf)
-            {
-                popup.facePanel.Show();
-            }
-            if (popup.clothsPanel.gameObject.activeSelf)
-            {
-                popup.clothsPanel.Show();
-            }
-            if (popup.scriptPanel.gameObject.activeSelf)
-            {
-                popup.scriptPanel.Show(Traverse.Create(popup.scriptPanel).Field("currentDialogType").GetValue<int>());
-            }
         }
 
         private static List<BookXmlInfo> OutfitOptions(UnitDataModel unit)

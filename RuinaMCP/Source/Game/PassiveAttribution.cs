@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using HarmonyLib;
 using RuinaMCP.Mcp;
@@ -257,6 +258,150 @@ namespace RuinaMCP.Game
                 }
             }
             return list;
+        }
+
+        /// <summary>
+        /// attribution_toggle_book as steps for MainThread.Poll: the window's book list scrolls to the book if it
+        /// isn't on screen (then a pause), the book is clicked, and the screen gets a pause to show it. A click the
+        /// game would refuse is refused before any of that.
+        /// </summary>
+        public static Func<Step<JsonObject>> ToggleBookSteps(int instanceId)
+        {
+            return UiAnimation.Steps(done => ToggleBookRun(instanceId, done));
+        }
+
+        private static IEnumerator<int> ToggleBookRun(int instanceId, Action<JsonObject> done)
+        {
+            UIPassiveSuccessionPopup popup = RequireWindow();
+            BookModel target = popup.CurrentBookModel;
+            BookModel book = RequireCandidate(popup, instanceId);
+            if (BlockedByBlueReverberation(book))
+            {
+                throw new ToolException("This key page is disabled in the list.");
+            }
+            if (book.CanToGivePassiveBook(false) && target.GetEquipedBookList(false).Count >= MaxDonors)
+            {
+                throw new ToolException("The game refused: a key page takes at most " + MaxDonors + " donor books.");
+            }
+            IEnumerator<int> show = ShowBook(popup, book);
+            while (show.MoveNext())
+            {
+                yield return show.Current;
+            }
+            done(ToggleBook(instanceId));
+            yield return UiAnimation.PauseMs;
+        }
+
+        /// <summary>
+        /// attribution_toggle_passive as steps for MainThread.Poll. From a donor already added, the passive is
+        /// clicked, then a pause. From a key page in the book list that isn't a donor yet, as a player would: the
+        /// list scrolls to it (then a pause), it's added as a donor (then a pause), and its passive is clicked (then
+        /// a pause). Everything the game would refuse is checked before anything is shown; if the passive is still
+        /// refused, the book added for it is taken back.
+        /// </summary>
+        public static Func<Step<JsonObject>> TogglePassiveSteps(int donorInstanceId, string passiveId)
+        {
+            return UiAnimation.Steps(done => TogglePassiveRun(donorInstanceId, passiveId, done));
+        }
+
+        private static IEnumerator<int> TogglePassiveRun(int donorInstanceId, string passiveId, Action<JsonObject> done)
+        {
+            UIPassiveSuccessionPopup popup = RequireWindow();
+            BookModel target = popup.CurrentBookModel;
+            if (target.GetEquipedBookList(false).Exists(b => Library.KeyPageId(b) == donorInstanceId))
+            {
+                done(TogglePassive(donorInstanceId, passiveId));
+                yield return UiAnimation.PauseMs;
+                yield break;
+            }
+            BookModel book = (Candidates(popup.rightBookListPanel) ?? new List<BookModel>()).Find(b => Library.KeyPageId(b) == donorInstanceId)
+                ?? throw new ToolException("Key page " + donorInstanceId + " isn't one of this window's donor books, and its book list shows no key page with that instance_id. See get_passive_attribution.");
+            if (BlockedByBlueReverberation(book))
+            {
+                throw new ToolException("This key page is disabled in the list.");
+            }
+            if (!book.CanToGivePassiveBook(false))
+            {
+                throw new ToolException("This key page is a donor of another key page. attribution_toggle_book on it asks to take it back from there first.");
+            }
+            if (target.GetEquipedBookList(false).Count >= MaxDonors)
+            {
+                throw new ToolException("The game refused: a key page takes at most " + MaxDonors + " donor books.");
+            }
+            PassiveModel passive = book.GetPassiveModelList().Find(m => m.originpassive != null && GameAccess.IdText(m.originpassive.id) == passiveId)
+                ?? throw new ToolException("That key page has no passive " + passiveId + ". See get_passive_attribution.");
+            target.CanSuccessionPassive(passive, out GivePassiveState state);
+            if (state == GivePassiveState.Unique || state == GivePassiveState.Lock)
+            {
+                throw new ToolException("This passive is greyed out (" + state.ToString().ToLowerInvariant() + ") and can't be attributed.");
+            }
+            if (!HasEmptySlot(popup))
+            {
+                throw new ToolException("The key page has no empty attribution slot. Free one with attribution_remove_passive.");
+            }
+            int cost = target.GetCurrentPassiveCost(false);
+            if (cost + Info(passive.originpassive).passive.cost > target.GetMaxPassiveCost())
+            {
+                throw new ToolException("The game refused: it would go over the cost budget (" + cost + "/" + target.GetMaxPassiveCost() + "). Nothing changed.");
+            }
+
+            IEnumerator<int> show = ShowBook(popup, book);
+            while (show.MoveNext())
+            {
+                yield return show.Current;
+            }
+            popup = RequireWindow();
+            if (!popup.EquipBook(book))
+            {
+                throw new ToolException("The game refused to add the key page as a donor. Nothing changed.");
+            }
+            yield return UiAnimation.PauseMs;
+            JsonObject r;
+            try
+            {
+                r = TogglePassive(donorInstanceId, passiveId);
+            }
+            catch (ToolException)
+            {
+                if (OpenWindow() != null)
+                {
+                    popup.UnEquipBook(book);
+                }
+                throw;
+            }
+            r["donor_added"] = book.GetName();
+            done(r);
+            yield return UiAnimation.PauseMs;
+        }
+
+        /// <summary>The window's limit on donor books (UIPassiveSuccessionPopup.EquipBook refuses a fifth).</summary>
+        private const int MaxDonors = 4;
+
+        private static BookModel RequireCandidate(UIPassiveSuccessionPopup popup, int instanceId)
+        {
+            return (Candidates(popup.rightBookListPanel) ?? new List<BookModel>()).Find(b => Library.KeyPageId(b) == instanceId)
+                ?? throw new ToolException("The window's book list shows no key page with instance_id " + instanceId + ". See get_passive_attribution.");
+        }
+
+        private static bool HasEmptySlot(UIPassiveSuccessionPopup popup)
+        {
+            return TargetSlots(popup).slotlist.Exists(s => s != null && !s.isEmpty && s.passivemodel != null && s.passivemodel.reservedData.currentpassive.id == EmptySlotPassive);
+        }
+
+        /// <summary>Scrolls the window's book list to the book if it isn't on screen, then pauses.</summary>
+        private static IEnumerator<int> ShowBook(UIPassiveSuccessionPopup popup, BookModel book)
+        {
+            List<BookModel> listed = Candidates(popup.rightBookListPanel) ?? new List<BookModel>();
+            bool scrolled = false;
+            IEnumerator<int> scroll = GridScroll.ScrollIntoView(popup.rightBookListPanel, listed.IndexOf(book), listed.Count, s => scrolled = s);
+            while (scroll.MoveNext())
+            {
+                yield return scroll.Current;
+            }
+            if (scrolled)
+            {
+                yield return UiAnimation.PauseMs;
+            }
         }
 
         /// <summary>A book in the right-hand list (UIPassiveSuccessionBookSlot.OnPointerClick): adds it as a donor, or removes it.</summary>
