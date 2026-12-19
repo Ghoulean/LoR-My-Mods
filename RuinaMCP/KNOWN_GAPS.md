@@ -24,17 +24,11 @@ instant pages. The API file, validator and dispatcher were tested with a throwaw
 repository, since it has no test projects.
 
 **Not tested in game:**
-- `fast_forward_story`'s early stops: at story choices, under a popup or tutorial, and at its 45 s limit. A full
-  segment to its end is tested.
-- `speaker_identity` from the script's character name, for lines whose voice file has no Latin name
-  (ch7_Black_ep1_____1, ch8_Yesod_ep5_____1-03). Names from voice files are tested.
 - `set_customization workshop_outfit`: choosing a Workshop mod's outfit. No loaded mod adds one; the refusals
   are tested.
 - `clear_all_cards`'s fallback. The game's own clear-all (StageController.SetUnequipCardAll) once threw
   ArgumentOutOfRangeException in SpeedDiceUI.DeselectCard (Hod's Realization, Laetitia's phase: a librarian had
   fewer dice than dice UIs); the tool then removes the pages die by die. That state hasn't come up again.
-- The timeline `row` (`get_receptions`, `get_credenza`) on a save that hasn't cleared every row. The rows count
-  hidden icons too, so the numbers shouldn't shift as rows unlock; only the Complete save has been checked.
 - `outputSchema` conformance for tools not used yet. Nothing used so far is logged as a mismatch ("doesn't match
   its outputSchema" in `Player.log`).
 
@@ -42,6 +36,11 @@ repository, since it has no test projects.
 - `close_battle_result`'s "still opening" refusal: the phase turns BattleResult only once the transition ends.
 - `equip_key_page`'s check that the old wearer let go of the page. The one known case (a page worn on a floor
   whose Ensemble battle is won) is refused earlier, as the game covers that card with the floor's emblem.
+- `fast_forward_story`'s `covered` stop, for a popup or tutorial opening while a story plays. In the base game
+  nothing opens one then: the story effect files have no popup or tutorial effect, the game's alarm popup and
+  tutorials are raised by library and battle screens, and the story's only popup is its choice window, whose
+  confirmation opens after a `choices` stop. It stays for mods. Its other stops are tested (end of segment, story
+  choices, the 45 s limit), as is the refusal when a popup is already open.
 
 ## Gaps
 
