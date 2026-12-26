@@ -15,8 +15,8 @@ namespace RuinaMCP.Game
         {
             GeneralTools.Register(server);
 
-            server.Bind("get_game_state", args => ToolResult.Json(StateChanges.Deliver(MainThread.Run(StateReader.Snapshot), Args.Bool(args, "changes_only"))));
-            server.Bind("wait_for_input", args => WaitForInput(Args.Number(args, "timeout_seconds"), Args.Bool(args, "changes_only")));
+            server.Bind("get_game_state", args => GetGameState(StateView.Parse(args), Args.Bool(args, "changes_only")));
+            server.Bind("wait_for_input", args => WaitForInput(Args.Number(args, "timeout_seconds"), Args.Bool(args, "changes_only"), StateView.Parse(args)));
 
             server.Bind("get_combat_log", args =>
             {
@@ -25,14 +25,17 @@ namespace RuinaMCP.Game
                 return ToolResult.Json(MainThread.Run(() => CombatLog.ForBattle(battle, n)));
             });
 
-            server.Bind("roll_speed_dice", _ => RollSpeedDice());
+            server.Bind("roll_speed_dice", args => RollSpeedDice(StateView.Parse(args)));
 
             server.Bind("play_card", args => ToolResult.Json(MainThread.Poll(BattleActions.PlayCardSteps(
                 Args.Int(args, "librarian_id"), Args.Int(args, "die"), Args.Int(args, "page_handle"),
                 Args.Int(args, "target_id"), Args.Int(args, "target_die")), 10)));
 
-            server.Bind("remove_card", args => ToolResult.Json(MainThread.Run(() => BattleActions.RemoveCard(
-                Args.Int(args, "librarian_id"), Args.Int(args, "die")))));
+            server.Bind("remove_card", args => ToolResult.Json(MainThread.Poll(BattleActions.RemoveCardSteps(
+                Args.Int(args, "librarian_id"), Args.Int(args, "die")), 10)));
+
+            server.Bind("switch_clash_target", args => ToolResult.Json(MainThread.Poll(BattleActions.SwitchClashSteps(
+                Args.Int(args, "enemy_id"), Args.Int(args, "die")), 10)));
 
             server.Bind("auto_assign_cards", _ => ToolResult.Json(MainThread.Run(BattleActions.AutoAssign)));
             server.Bind("clear_all_cards", _ => ToolResult.Json(MainThread.Run(BattleActions.ClearAll)));
@@ -42,29 +45,14 @@ namespace RuinaMCP.Game
                 bool on = Args.Bool(args, "on");
                 return ToolResult.Json(MainThread.Run(() => BattleActions.SetQuickMode(on)));
             });
-            server.Bind("choose_emotion_card", args => ChooseEmotionCard(Args.Int(args, "index"), Args.OptionalInt(args, "target_id")));
+            server.Bind("choose_emotion_card", args => ToolResult.Json(MainThread.Poll(BattleActions.ChooseEmotionCardSteps(
+                Args.Int(args, "index"), Args.OptionalInt(args, "target_id")), 10)));
 
-            server.Bind("choose_emotion_target", args =>
-            {
-                int id = Args.Int(args, "librarian_id");
-                MainThread.Run(() =>
-                {
-                    BattleActions.ChooseEmotionTarget(id);
-                    return true;
-                });
-                return ToolResult.Json(new JsonObject { { "ok", true }, { "next", "call wait_for_input" } });
-            });
+            server.Bind("choose_emotion_target", args => ToolResult.Json(MainThread.Poll(
+                BattleActions.ChooseEmotionTargetSteps(Args.Int(args, "librarian_id")), 10)));
 
-            server.Bind("choose_floor_ego", args =>
-            {
-                int index = Args.Int(args, "index");
-                MainThread.Run(() =>
-                {
-                    BattleActions.ChooseFloorEgo(index);
-                    return true;
-                });
-                return ToolResult.Json(new JsonObject { { "ok", true }, { "next", "call wait_for_input" } });
-            });
+            server.Bind("choose_floor_ego", args => ToolResult.Json(MainThread.Poll(
+                BattleActions.ChooseFloorEgoSteps(Args.Int(args, "index")), 10)));
         }
 
         /// <summary>How long the game must stay in one wait before it counts as settled (screens open in steps).</summary>
@@ -76,7 +64,12 @@ namespace RuinaMCP.Game
             return GameAccess.SceneName() + "|" + awaiting + "|" + (UI.UIController.Instance != null ? UI.UIController.Instance.CurrentUIPhase.ToString() : "");
         }
 
-        private static ToolResult WaitForInput(double timeoutSeconds, bool changesOnly)
+        private static ToolResult GetGameState(StateView view, bool changesOnly)
+        {
+            return ToolResult.Json(StateChanges.Deliver(MainThread.Run(() => StateReader.Snapshot(view)), changesOnly, view.Key));
+        }
+
+        private static ToolResult WaitForInput(double timeoutSeconds, bool changesOnly, StateView view)
         {
             float start = -1;
             float steadySince = -1;
@@ -98,17 +91,17 @@ namespace RuinaMCP.Game
                 lastCheck = now;
                 using (SceneObjects.Read())
                 {
-                    return WaitStep(now, timedOut, ref steadySince, ref lastKey);
+                    return WaitStep(now, timedOut, view, ref steadySince, ref lastKey);
                 }
             }, timeoutSeconds + 10);
-            return ToolResult.Json(StateChanges.Deliver(state, changesOnly));
+            return ToolResult.Json(StateChanges.Deliver(state, changesOnly, view.Key));
         }
 
         /// <summary>How often wait_for_input and the state watcher look at the game, in seconds.</summary>
         public const float CheckInterval = 0.1f;
 
         /// <summary>One look at the game for wait_for_input: the state once it has settled, or Wait.</summary>
-        private static Step<JsonObject> WaitStep(float now, bool timedOut, ref float steadySince, ref string lastKey)
+        private static Step<JsonObject> WaitStep(float now, bool timedOut, StateView view, ref float steadySince, ref string lastKey)
         {
             string awaiting = StateReader.CurrentAwaiting(out _);
             if (!timedOut)
@@ -131,7 +124,7 @@ namespace RuinaMCP.Game
                     return Step<JsonObject>.Wait;
                 }
             }
-            JsonObject s = StateReader.TrySnapshot();
+            JsonObject s = StateReader.TrySnapshot(view);
             if (s == null)
             {
                 if (!timedOut)
@@ -140,7 +133,7 @@ namespace RuinaMCP.Game
                     lastKey = null;
                     return Step<JsonObject>.Wait;
                 }
-                s = StateReader.Snapshot();
+                s = StateReader.Snapshot(view);
             }
             if (timedOut)
             {
@@ -149,7 +142,7 @@ namespace RuinaMCP.Game
             return new Step<JsonObject>(s);
         }
 
-        private static ToolResult RollSpeedDice()
+        private static ToolResult RollSpeedDice(StateView view)
         {
             MainThread.Run(() =>
             {
@@ -178,11 +171,11 @@ namespace RuinaMCP.Game
                     }
                 }
                 // Dice settle through SortUnitPhase and ApplyEnemyCardPhase before card assignment opens.
-                JsonObject s = a == Awaiting.Busy ? null : StateReader.TrySnapshot();
+                JsonObject s = a == Awaiting.Busy ? null : StateReader.TrySnapshot(view);
                 return s == null ? Step<JsonObject>.Wait : new Step<JsonObject>(s);
             }, 20);
-            // A whole state, which also becomes the baseline for the next changes_only state.
-            return ToolResult.Json(StateChanges.Deliver(state, false));
+            // Not a patch, but it becomes the baseline for the next changes_only state of the same view.
+            return ToolResult.Json(StateChanges.Deliver(state, false, view.Key));
         }
 
         /// <summary>How long start_combat waits for a combat_start_wait_for face before giving up.</summary>
@@ -199,6 +192,7 @@ namespace RuinaMCP.Game
                     throw new ToolException(tutorial);
                 }
                 faceWait?.Check();
+                CombatQuotes.Arm();
                 return true;
             });
             bool pressed = false;
@@ -264,46 +258,6 @@ namespace RuinaMCP.Game
                     faceWait.LogIfMissed(face);
                 }
             }
-            return ToolResult.Json(result);
-        }
-
-        private static ToolResult ChooseEmotionCard(int index, int? targetId)
-        {
-            EmotionCardXmlInfo card = MainThread.Run(() =>
-            {
-                if (targetId.HasValue)
-                {
-                    BattleUnitModel t = GameAccess.FindUnit(targetId.Value);
-                    if (t == null || t.faction != Faction.Player || t.IsDead())
-                    {
-                        throw new ToolException("No living librarian with id " + targetId.Value + ".");
-                    }
-                }
-                return BattleActions.ChooseEmotionCard(index);
-            });
-            var result = new JsonObject { { "ok", true }, { "picked", StateReader.EmotionCardJson(card)["name"] } };
-            if (card.TargetType != EmotionTargetType.SelectOne)
-            {
-                result["next"] = "call wait_for_input";
-                return ToolResult.Json(result);
-            }
-            if (!targetId.HasValue)
-            {
-                result["next"] = "this page applies to one librarian: call wait_for_input, then choose_emotion_target";
-                return ToolResult.Json(result);
-            }
-            // The librarian selectors open 0.1s after the pick (LevelUpUI.OnSelectRoutine); wait for them.
-            MainThread.Poll(() =>
-            {
-                if (GameAccess.GetAwaiting() != Awaiting.EmotionTarget)
-                {
-                    return Step<bool>.Wait;
-                }
-                BattleActions.ChooseEmotionTarget(targetId.Value);
-                return new Step<bool>(true);
-            }, 10);
-            result["target_id"] = targetId.Value;
-            result["next"] = "call wait_for_input";
             return ToolResult.Json(result);
         }
     }

@@ -1,8 +1,19 @@
 {
     "$comment": "The RuinaMCP API: the server instructions and every tool's name, description, annotations and input schema, in the shape MCP's tools/list returns. Embedded in the DLL; handlers are bound by tool name in Game/Tools.cs and Game/GeneralTools.cs. Arguments are validated against inputSchema (and 'default' values filled in) before a handler runs. Text here describes the interface only: agents learn the game itself from the game.",
-    "instructions": "You are playing Library of Ruina through this server. This server only tells you how to see the game and give it input; learn how the game works the way a player does, from its tutorials, its on-screen text and trying things.\nStart with get_game_state: 'awaiting' says what kind of input the game is waiting for, 'hint' says which tools give it, 'tools_now' lists the tools that apply. awaiting=busy -> wait_for_input. awaiting=ui -> use the screen's own tools in tools_now when there are any ('popup' and 'title_menu' in the state have theirs; while 'overlay' names an open game window, only get_screen and click reach it). Otherwise get_screen lists every clickable element and the visible text; click(id) presses one; hover shows tooltips; back is right-click; escape is Esc. awaiting=story -> advance, fast_forward_story or skip_story (watch_opening for the opening movie). Other awaiting values have their own tools, listed in tools_now.\nTools whose names start with get_ read information the game's screens show; the other tools act like the game's own buttons. Tool errors say what was refused and leave the game unchanged.\nTo see the game, use the tools made for it: get_image shows a picture another tool kept, by its image_id (fast_forward_story keeps one when a line brings a new illustration or changes a character's look); in battle, while choosing pages, get_keypage_appearance shows one unit alone as it looks now, which shows a change of form that the state gives only as a new name; in the library, get_librarian_appearance shows one librarian alone as the library draws them. Use take_screenshot as a fallback, when neither the state, get_screen nor these tools show what you need, or to capture a striking moment; the other tools give more exact information.",
+    "instructions": "You are playing Library of Ruina through this server. This server only tells you how to see the game and give it input; learn how the game works the way a player does, from its tutorials, its on-screen text and trying things.\nStart with get_game_state: 'awaiting' says what kind of input the game is waiting for, 'hint' says which tools give it, 'tools_now' lists the tools that apply. awaiting=busy -> wait_for_input. awaiting=ui -> use the screen's own tools in tools_now when there are any ('popup' and 'title_menu' in the state have theirs; while 'overlay' names an open game window, only get_screen and click reach it). Otherwise get_screen lists every clickable element and the visible text; click(id) presses one; hover shows tooltips; back is right-click; escape is Esc. awaiting=story -> advance, fast_forward_story or skip_story (watch_opening for the opening movie). Other awaiting values have their own tools, listed in tools_now.\nTools whose names start with get_ read information the game's screens show; the other tools act like the game's own buttons. Tool errors say what was refused and leave the game unchanged.\nTo see the game, use the tools made for it: get_image shows a picture another tool kept, by its image_id (fast_forward_story keeps one when a line brings a new illustration or changes a character's look); in battle, while choosing pages, get_keypage_appearance shows one unit alone as it looks now, which shows a change of form (a new 'appearance' on the unit in the state); in the library, get_librarian_appearance shows one librarian alone as the library draws them. Use take_screenshot as a fallback, when neither the state, get_screen nor these tools show what you need, or to capture a striking moment; the other tools give more exact information.",
     "$comment_defs": "Shared schema pieces, referenced as {\"$ref\": \"#/$defs/name\"} and expanded when the file is loaded.",
     "$defs": {
+        "state_include": {
+            "type": "array",
+            "minItems": 1,
+            "description": "In a battle, return only these parts (default: all). stage: stage, wave, scene, phase, Quick Mode, map, music, the floor's emotion level. units: appearance (the form drawn), HP, stagger, emotion, light, resistances. effects: status effects, passives, abnormality pages, a changing face. hand: each librarian's pages and light, enemies' hand_count, floor E.G.O pages. dice: speed dice with their pages, targets, clash, aimed_at_by, can_switch_clash. log: new combat log entries; left out, they stay new for the next state that includes them. Unit ids and names, an open choice, time_left and everything outside battle always come.",
+            "items": { "type": "string", "enum": [ "stage", "units", "effects", "hand", "dice", "log" ] }
+        },
+        "state_page_text": {
+            "type": "boolean",
+            "default": true,
+            "description": "false leaves out the dice and effect text of the pages in hands, on speed dice and among the floor's E.G.O pages; handle, id, name, cost, range, playable and targets stay."
+        },
         "die": {
             "type": "object",
             "description": "One die of a page.",
@@ -96,6 +107,7 @@
                 "name": { "type": "string" },
                 "slot": { "type": "integer" },
                 "dead": { "type": "boolean" },
+                "appearance": { "type": "string", "description": "The game's own name for the form the unit is drawn in. A new one means its look changed; get_keypage_appearance shows it. Absent while the unit isn't drawn." },
                 "hp": { "type": "integer" },
                 "max_hp": { "type": "integer" },
                 "stagger": { "type": "integer" },
@@ -119,6 +131,22 @@
                             "speed": { "type": [ "integer", "null" ], "description": "null until rolled." },
                             "broken": { "type": "boolean" },
                             "controllable": { "type": "boolean" },
+                            "aimed_at_by": {
+                                "type": "array",
+                                "description": "The dice whose pages aim at this die, clashing or not. Absent on librarians' dice where the reception hides the enemies' targets.",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "unit_id": { "type": "integer" },
+                                        "unit_die": { "type": "integer" },
+                                        "area": { "type": "boolean", "description": "true when this die is one of an area page's other targets (also_targets)." }
+                                    }
+                                }
+                            },
+                            "can_switch_clash": {
+                                "type": "boolean",
+                                "description": "Enemy dice, while assigning: whether switch_clash_target works on this die. Absent where the reception hides the enemies' targets."
+                            },
                             "page": {
                                 "type": "object",
                                 "description": "The page on this die (a page, plus its target). Hidden stages show only the name.",
@@ -440,6 +468,24 @@
                         "scene_number": { "type": "integer" },
                         "phase": { "type": "string" },
                         "quick_mode": { "type": "boolean" },
+                        "map": {
+                            "type": [ "object", "null" ],
+                            "description": "The map the battle is on now.",
+                            "properties": {
+                                "name": { "type": "string" },
+                                "id": { "type": "string", "description": "The game's own name for it." },
+                                "kind": { "type": "string", "description": "floor (the library floor's), reception, abnormality, or ego (brought by an E.G.O page)." }
+                            }
+                        },
+                        "music": {
+                            "type": [ "object", "null" ],
+                            "description": "The track playing; null: none.",
+                            "properties": {
+                                "name": { "type": "string" },
+                                "id": { "type": "string", "description": "The game's own name for it: the audio file's." },
+                                "side": { "type": "string", "description": "Whose theme it is: librarians, enemies, or scripted (set by the fight itself)." }
+                            }
+                        },
                         "note": { "type": "string" },
                         "time_left": {
                             "type": "number",
@@ -676,7 +722,7 @@
         },
         {
             "name": "get_keypage_appearance",
-            "description": "In battle, while choosing pages (awaiting=assign_cards) only: a PNG of one unit alone, as it is drawn now (its current form and pose, with its own effects and particles), on a transparent background. Shows a change of form mid-battle that the state only gives as a new name. The battle's screen filters aren't applied.",
+            "description": "In battle, while choosing pages (awaiting=assign_cards) only: a PNG of one unit alone, as it is drawn now (its current form and pose, with its own effects and particles), on a transparent background. Shows a change of form mid-battle, which the state gives as a new 'appearance' on the unit; the text with the picture names the same appearance. The battle's screen filters aren't applied.",
             "annotations": { "readOnlyHint": true },
             "inputSchema": {
                 "type": "object",
@@ -2446,7 +2492,7 @@
         },
         {
             "name": "release_key_page_passives",
-            "description": "The Release Passives button of a key page in the key page screen's list: undoes all attribution to it, or, for a page whose passives were given away, gives them back.",
+            "description": "The Release Passives button of a key page in the key page screen's list: undoes all attribution to it, or, for a page whose passives were given away, gives them back. Shown as a player does it: the list scrolls to the page if needed, the page is clicked to show its buttons, Release Passives is pressed, and the list holds a moment on the result.",
             "annotations": { "readOnlyHint": false, "destructiveHint": true },
             "inputSchema": {
                 "type": "object",
@@ -2574,7 +2620,7 @@
         },
         {
             "name": "attribution_remove_passive",
-            "description": "Clicks an attributed passive in the key page's own slot list of the Passive Attribution window: takes it back.",
+            "description": "Clicks an attributed passive in the key page's own slot list of the Passive Attribution window: takes it back. Shown as a player does it: the slot is hovered (its release mark shows), clicked, and the emptied slot holds a moment.",
             "annotations": { "readOnlyHint": false },
             "inputSchema": {
                 "type": "object",
@@ -3322,7 +3368,7 @@
         },
         {
             "name": "get_game_state",
-            "description": "Current game state: scene, what the game is waiting for ('awaiting'), which tools apply now, and in a battle every unit's HP, stagger, light, emotion, status effects, passives, speed dice with assigned pages and targets, plus each librarian's hand (page handles, cost, dice, effects, playable, target_ids). With changes_only, only what changed since the last state returned (by get_game_state, wait_for_input or roll_speed_dice), as a JSON Merge Patch under 'changes': members that changed, null for members that are gone or became null, unchanged ones left out. Lists of units, pages or speed dice (items with 'id', 'handle' or 'die') come as {'items': [...]}: each changed item as its key plus the members that changed, new items whole, {key, 'removed': true} for items that are gone, and 'order' when the order changed. 'unchanged': true when nothing changed. combat_log_since_last_state is always whole. If there's nothing to compare with, the whole state comes back with full=true.",
+            "description": "Current game state: scene, what the game is waiting for ('awaiting'), which tools apply now, and in a battle every unit's HP, stagger, light, emotion, status effects, passives, speed dice with assigned pages and targets, plus each librarian's hand (page handles, cost, dice, effects, playable, target_ids). With changes_only, only what changed since the last state returned with the same include and page_text (by get_game_state, wait_for_input or roll_speed_dice), as a JSON Merge Patch under 'changes': members that changed, null for members that are gone or became null, unchanged ones left out. Lists of units, pages or speed dice (items with 'id', 'handle' or 'die') come as {'items': [...]}: each changed item as its key plus the members that changed, new items whole, {key, 'removed': true} for items that are gone, and 'order' when the order changed. 'unchanged': true when nothing changed. combat_log_since_last_state is always whole. If there's nothing to compare with, the whole state comes back with full=true. include and page_text return less of a battle: e.g. include [\"hand\", \"dice\"] with page_text false is enough to assign pages whose text you already know.",
             "annotations": { "readOnlyHint": true },
             "inputSchema": {
                 "type": "object",
@@ -3330,8 +3376,10 @@
                     "changes_only": {
                         "type": "boolean",
                         "default": false,
-                        "description": "Return only what changed since the last state any state tool returned, under 'changes' (scene and awaiting always given). See the tool description."
-                    }
+                        "description": "Return only what changed since the last state any state tool returned with the same include and page_text, under 'changes' (scene and awaiting always given). See the tool description."
+                    },
+                    "include": { "$ref": "#/$defs/state_include" },
+                    "page_text": { "$ref": "#/$defs/state_page_text" }
                 },
                 "additionalProperties": false
             },
@@ -3339,7 +3387,7 @@
         },
         {
             "name": "wait_for_input",
-            "description": "Block until the game is waiting for you (awaiting is not 'busy' and has been steady for a moment), or until the timeout, then return the full state. Use after anything that starts animations, loading or screen changes: start_combat, emotion picks, clicks that change screens, sending invitations. On timeout the state is returned with timed_out=true. changes_only works as in get_game_state.",
+            "description": "Block until the game is waiting for you (awaiting is not 'busy' and has been steady for a moment), or until the timeout, then return the full state. Use after anything that starts animations, loading or screen changes: start_combat, emotion picks, clicks that change screens, sending invitations. On timeout the state is returned with timed_out=true. changes_only, include and page_text work as in get_game_state.",
             "annotations": { "readOnlyHint": true },
             "inputSchema": {
                 "type": "object",
@@ -3354,8 +3402,10 @@
                     "changes_only": {
                         "type": "boolean",
                         "default": false,
-                        "description": "Return only what changed since the last state any state tool returned, under 'changes' (scene and awaiting always given). See the tool description."
-                    }
+                        "description": "Return only what changed since the last state any state tool returned with the same include and page_text, under 'changes' (scene and awaiting always given). See the tool description."
+                    },
+                    "include": { "$ref": "#/$defs/state_include" },
+                    "page_text": { "$ref": "#/$defs/state_page_text" }
                 },
                 "additionalProperties": false
             },
@@ -3405,9 +3455,16 @@
         },
         {
             "name": "roll_speed_dice",
-            "description": "Stop the spinning speed dice at the start of a scene (Space in the game). Returns the state once card assignment begins.",
+            "description": "Stop the spinning speed dice at the start of a scene (Space in the game). Returns the state once card assignment begins; include and page_text work as in get_game_state.",
             "annotations": { "readOnlyHint": false },
-            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "include": { "$ref": "#/$defs/state_include" },
+                    "page_text": { "$ref": "#/$defs/state_page_text" }
+                },
+                "additionalProperties": false
+            },
             "outputSchema": { "$ref": "#/$defs/snapshot" }
         },
         {
@@ -3435,6 +3492,15 @@
                 "properties": {
                     "ok": { "type": "boolean", "description": "True when the action was carried out." },
                     "placed": { "type": "boolean" },
+                    "clash": {
+                        "type": "boolean",
+                        "description": "Whether the page clashes: the target die's page aims back at this die, as page.clash in get_game_state. Later plays can change it. Absent for instant pages, when the page didn't stay on the die, and where the reception hides the enemies' targets."
+                    },
+                    "redirected_from": {
+                        "type": "object",
+                        "description": "Only when the play pulled the target die into the clash: the die it aimed at before.",
+                        "properties": { "unit_id": { "type": "integer" }, "unit_die": { "type": "integer" } }
+                    },
                     "note": { "type": "string" },
                     "light_available": { "type": "integer" }
                 }
@@ -3442,7 +3508,7 @@
         },
         {
             "name": "remove_card",
-            "description": "Take the page off one of a librarian's speed dice and return it to hand.",
+            "description": "Take the page off one of a librarian's speed dice and return it to hand. Shown as a player's clicks before returning (about 0.45 s): the die is hovered and clicked (the librarian's hand opens), then right-clicked, and the page slides back into the hand. An enemy die the page had pulled into a clash goes back to its own target.",
             "annotations": { "readOnlyHint": false },
             "inputSchema": {
                 "type": "object",
@@ -3458,6 +3524,36 @@
                 "properties": {
                     "ok": { "type": "boolean", "description": "True when the action was carried out." },
                     "light_available": { "type": "integer" }
+                }
+            }
+        },
+        {
+            "name": "switch_clash_target",
+            "description": "Press Tab on an enemy's speed die: when two or more librarian dice aim at it and could take its clash (each faster than it, unless an effect says otherwise), the game lets the player pick which one it clashes with, and Tab moves the clash to the next of them. Shown as a player's clicks (about 0.55 s): the die is hovered and clicked, which lights up the switch-target indicator over it, then Tab. Refused when the indicator wouldn't light up. Call again to cycle further; cycle gives the order.",
+            "annotations": { "readOnlyHint": false },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "enemy_id": { "type": "integer", "description": "id of the enemy." },
+                    "die": { "type": "integer", "minimum": 0, "description": "Index of that enemy's speed die (0-based)." }
+                },
+                "required": [ "enemy_id", "die" ],
+                "additionalProperties": false
+            },
+            "outputSchema": {
+                "type": "object",
+                "properties": {
+                    "ok": { "type": "boolean", "description": "True when the action was carried out." },
+                    "target_id": { "type": "integer", "description": "The librarian the enemy die now clashes with." },
+                    "target_die": { "type": "integer", "description": "That librarian's die." },
+                    "cycle": {
+                        "type": "array",
+                        "description": "The librarian dice Tab cycles through, in order.",
+                        "items": {
+                            "type": "object",
+                            "properties": { "librarian_id": { "type": "integer" }, "die": { "type": "integer" } }
+                        }
+                    }
                 }
             }
         },

@@ -28,7 +28,32 @@ namespace RuinaMCP.Game
         private static readonly AccessTools.FieldRef<BattleCamManager, Camera> CharacterCam =
             AccessTools.FieldRefAccess<BattleCamManager, Camera>("_characterCam");
 
-        public static (string name, byte[] png) Capture(int unitId)
+        /// <summary>
+        /// The game's own name for the form a unit is drawn in ('appearance' in the state), or null while it isn't
+        /// drawn. It comes from the object get_keypage_appearance draws, so the two always agree. BattleUnitView's
+        /// skin info isn't used: it has no name for the default form, and keeps the asked-for one when loading it fails.
+        /// </summary>
+        public static string FormName(BattleUnitModel unit)
+        {
+            CharacterAppearance appearance = Drawn(unit);
+            if (appearance == null)
+            {
+                return null;
+            }
+            // resourceName is empty for a prefab loaded from Resources instead of an asset bundle.
+            string name = string.IsNullOrEmpty(appearance.resourceName) ? appearance.gameObject.name : appearance.resourceName;
+            name = name.Replace("[Prefab]", "").Replace("(Clone)", "").Trim();
+            const string prefix = "Appearance_";
+            return name.StartsWith(prefix, System.StringComparison.Ordinal) ? name.Substring(prefix.Length) : name;
+        }
+
+        private static CharacterAppearance Drawn(BattleUnitModel unit)
+        {
+            CharacterAppearance appearance = unit.view != null ? unit.view.charAppearance : null;
+            return appearance != null && appearance.gameObject.activeInHierarchy ? appearance : null;
+        }
+
+        public static (string name, string form, byte[] png) Capture(int unitId)
         {
             if (!GameAccess.InBattleScene())
             {
@@ -46,8 +71,8 @@ namespace RuinaMCP.Game
             {
                 throw new ToolException("Unit " + unitId + " is dead and no longer drawn.");
             }
-            CharacterAppearance appearance = unit.view != null ? unit.view.charAppearance : null;
-            if (appearance == null || !appearance.gameObject.activeInHierarchy)
+            CharacterAppearance appearance = Drawn(unit);
+            if (appearance == null)
             {
                 throw new ToolException("Unit " + unitId + " isn't drawn right now.");
             }
@@ -55,7 +80,7 @@ namespace RuinaMCP.Game
             BattleCamManager cams = SingletonBehavior<BattleCamManager>.Instance;
             Camera reference = cams != null ? (CharacterCam(cams) ?? cams.mainCam) : Camera.main;
             Quaternion rotation = reference != null ? reference.transform.rotation : Quaternion.identity;
-            return (StateReader.UnitName(unit), Render(appearance, rotation, "Unit " + unitId));
+            return (StateReader.UnitName(unit), FormName(unit), Render(appearance, rotation, "Unit " + unitId));
         }
 
         /// <summary>

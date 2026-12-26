@@ -37,6 +37,18 @@ namespace RuinaMCP.Game
         /// <summary>After play_card places a page, so a page placed and combat started at once still shows first.</summary>
         public const int PlayCardMs = 150;
 
+        /// <summary>
+        /// Before an abnormality or floor E.G.O page is picked, so its panel is fully up first: the game fades it in
+        /// over 0.25 s (LevelUpUI.ShowRoutine) but takes a pick from its first frame.
+        /// </summary>
+        public const int ChoiceShowMs = 300;
+
+        /// <summary>
+        /// From picking an abnormality page to picking the librarian who gets it, so both steps show: the game opens
+        /// the librarian selectors 0.1 s after the pick, but fades the page panel out over 0.5 s more.
+        /// </summary>
+        public const int EmotionTargetMs = 600;
+
         /// <summary>The clock the timings use: real seconds since start-up, unaffected by Time.timeScale.</summary>
         public static float Now
         {

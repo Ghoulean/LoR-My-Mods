@@ -1418,6 +1418,9 @@ namespace RuinaMCP.Game
                     waitUntil = UiAnimation.Now + UiAnimation.BurnPerBookMs / 1000f;
                     return Step<JsonObject>.Wait;
                 }
+                // The game closes the "pick a book" hint only until the first burn, and a grid refresh since the + press
+                // (a scroll, a filter) opens it again: close it now, or it stays on screen.
+                SceneObjects.Singleton<UIMainAutoTooltipManager>()?.CloseTooltip(UIAutoTooltipType.FeedingBook_CenterDropBook);
                 panel.ButtonDownFeedBook();
                 if (panel.CurrentAddedBookIdList.Count > 0)
                 {
@@ -1819,10 +1822,12 @@ namespace RuinaMCP.Game
                         }
                         RequireInvitationScreen(invitation);
                         // The click on the slot opens the book list for it.
+                        CloseInvitationHints();
                         right.LeftSelectedBook(slot);
                         yield return InvitationListMs;
                         RequireInvitationScreen(invitation);
                         // Picking the book puts it in the slot (its flip plays) and closes the list.
+                        CloseInvitationHints();
                         invitation.ApplySlotIdByDropBookInv(id);
                         yield return InvitationFlipMs;
                     }
@@ -1830,6 +1835,22 @@ namespace RuinaMCP.Game
             }
             RequireInvitationScreen(invitation);
             done(Dispatch(ui, stage, books, checkedResult));
+        }
+
+        private static readonly AccessTools.FieldRef<UIInvitationRightMainPanel, UnityEngine.GameObject> SendHighlight =
+            AccessTools.FieldRefAccess<UIInvitationRightMainPanel, UnityEngine.GameObject>("ob_tutorialSendButtonhighlight");
+
+        /// <summary>
+        /// Until the first reception is cleared, the Invitation screen shows hints that point at the next click, and
+        /// the click handlers (UIInvitationBookSlot and UIInvitationDropBookSlot.OnPointerClick) close them. The tool
+        /// calls what those handlers call, so it closes the hints itself, or they stay on screen into the reception.
+        /// </summary>
+        private static void CloseInvitationHints()
+        {
+            if (!LibraryModel.Instance.IsClearRats())
+            {
+                SceneObjects.Singleton<UIMainAutoTooltipManager>()?.AllCloseTooltip();
+            }
         }
 
         private static void RequireInvitationScreen(UIInvitationPanel invitation)
@@ -1932,6 +1953,14 @@ namespace RuinaMCP.Game
         /// <summary>What UIInvitationRightMainPanel.ConfirmSendInvitation does once the books are on the table.</summary>
         private static JsonObject Dispatch(UI.UIController ui, StageClassInfo stage, List<DropBookXmlInfo> books, JsonObject result)
         {
+            // The send button turns its tutorial highlight off and closes the hints (UIInvitationRightMainPanel.
+            // SendInvitation). Before PrepareBattle, which can open the setup screen's own tutorial at once.
+            UIInvitationRightMainPanel right = (ui.GetUIPanel(UIPanelType.Invitation) as UIInvitationPanel)?.InvRightMainPanel;
+            if (right != null)
+            {
+                SendHighlight(right)?.SetActive(false);
+            }
+            CloseInvitationHints();
             Singleton<LibraryQuestManager>.Instance.OnSendInvitation(stage.id);
             ui.PrepareBattle(stage, books);
             UISoundManager.instance.PlayEffectSound(UISoundType.Ui_Invite);

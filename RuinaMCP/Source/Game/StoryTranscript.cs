@@ -67,6 +67,7 @@ namespace RuinaMCP.Game
                 harmony.Patch(AccessTools.Method(typeof(StoryManager), nameof(StoryManager.Initialize)),
                     prefix: new HarmonyMethod(typeof(StoryTranscript), nameof(Started)));
                 harmony.Patch(AccessTools.Method(typeof(StoryManager), nameof(StoryManager.EndStory)),
+                    prefix: new HarmonyMethod(typeof(StoryTranscript), nameof(Ending)),
                     postfix: new HarmonyMethod(typeof(StoryTranscript), nameof(Ended)));
                 harmony.Patch(AccessTools.Method(typeof(DialogLogManager), nameof(DialogLogManager.AddDialog)),
                     postfix: new HarmonyMethod(typeof(StoryTranscript), nameof(LineAdded)));
@@ -95,17 +96,21 @@ namespace RuinaMCP.Game
             CurrentDialog = null;
         }
 
-        private static void Ended(StoryManager __instance, bool forcely)
+        // EndStory can start the next story before it returns (each prologue episode opens the next one this way,
+        // GlobalGameManager.ShowPrologueStory), so by the postfix Current may be the new segment. Note which segment
+        // is ending beforehand, or the new one would be marked as over and fast_forward_story would refuse it.
+        private static void Ending(StoryManager __instance, out Session __state)
         {
             // EndStory at a branch only shows the choices (StorySelectOptionPopup); the story goes on after one.
             SceneEffect effects = EffectsOf(__instance);
-            if (effects != null && effects.storyBranch != StoryBranch.None)
+            __state = effects != null && effects.storyBranch != StoryBranch.None ? null : Current;
+        }
+
+        private static void Ended(Session __state)
+        {
+            if (__state != null)
             {
-                return;
-            }
-            if (Current != null)
-            {
-                Current.Ended = true;
+                __state.Ended = true;
             }
         }
 

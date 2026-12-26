@@ -4,7 +4,9 @@ namespace RuinaMCP.Mcp
 {
     /// <summary>
     /// Hands out game states, and remembers the last one handed out so the next can be sent as only what changed
-    /// (changes_only). The server serves one agent, so one baseline is kept for everyone. Members that are already
+    /// (changes_only). The server serves one agent, so its baselines are shared by everyone. There is one per view (the
+    /// parts of the state asked for): compared across views, the parts left out would look removed, and changes to
+    /// parts the agent wasn't shown would go missing. Members that are already
     /// "since the last state" (the new combat log entries) are left out of the comparison and always sent whole.
     /// </summary>
     public static class StateChanges
@@ -12,13 +14,14 @@ namespace RuinaMCP.Mcp
         private static readonly HashSet<string> AlwaysWhole = new HashSet<string> { "combat_log_since_last_state", "combat_log_note" };
 
         private static readonly object Lock = new object();
-        private static JsonObject _last;
+        private static readonly Dictionary<string, JsonObject> Last = new Dictionary<string, JsonObject>();
 
         /// <summary>
         /// The state to return: whole, or with changesOnly the members that changed since the last state returned
+        /// in the same view
         /// (see JsonDiff), under "changes", with scene and awaiting always given. Either way it becomes the baseline.
         /// </summary>
-        public static JsonObject Deliver(JsonObject state, bool changesOnly)
+        public static JsonObject Deliver(JsonObject state, bool changesOnly, string view)
         {
             // As plain JSON, so it compares the way it's sent.
             var current = (JsonObject)Json.Parse(Json.Serialize(state));
@@ -31,8 +34,8 @@ namespace RuinaMCP.Mcp
             JsonObject previous;
             lock (Lock)
             {
-                previous = _last;
-                _last = compared;
+                Last.TryGetValue(view, out previous);
+                Last[view] = compared;
             }
             if (!changesOnly)
             {
@@ -41,7 +44,7 @@ namespace RuinaMCP.Mcp
             if (previous == null)
             {
                 current["full"] = true;
-                current["note"] = "No earlier state to compare with, so this is the whole state.";
+                current["note"] = "No earlier state with the same include and page_text to compare with, so this is the whole state.";
                 return current;
             }
             // scene and awaiting are always given at the top, so they're left out of 'changes'.
@@ -76,12 +79,12 @@ namespace RuinaMCP.Mcp
             return result;
         }
 
-        /// <summary>Forgets the baseline, so the next changes_only state is whole (for tests).</summary>
+        /// <summary>Forgets the baselines, so the next changes_only state is whole (for tests).</summary>
         public static void Reset()
         {
             lock (Lock)
             {
-                _last = null;
+                Last.Clear();
             }
         }
     }

@@ -71,6 +71,7 @@ namespace RuinaMCP.Mcp
                 {
                     throw new FormatException("Tool '" + name + "' needs an 'inputSchema' of type object.");
                 }
+                InlineArguments(root, schema);
                 CheckKeywords(schema, name + ".inputSchema", SchemaValidator.Keywords, spec.Warnings);
                 if (tool["outputSchema"] is JsonObject output)
                 {
@@ -97,6 +98,24 @@ namespace RuinaMCP.Mcp
                 spec.Tools.Add(tool);
             }
             return spec;
+        }
+
+        /// <summary>
+        /// Replaces arguments that are a {"$ref": "#/$defs/name"} (ones several tools share) by their definition: the
+        /// validator knows no references, and not every client resolves them in an inputSchema.
+        /// </summary>
+        private static void InlineArguments(JsonObject root, JsonObject schema)
+        {
+            if (!(schema["properties"] is JsonObject properties))
+            {
+                return;
+            }
+            var inlined = new JsonObject();
+            foreach (KeyValuePair<string, object> argument in properties)
+            {
+                inlined[argument.Key] = argument.Value is JsonObject node ? OutputSchema.Deref(root, node) : argument.Value;
+            }
+            schema["properties"] = inlined;
         }
 
         /// <summary>

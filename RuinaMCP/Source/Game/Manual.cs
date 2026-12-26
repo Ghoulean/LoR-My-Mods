@@ -207,7 +207,7 @@ namespace RuinaMCP.Game
             { "2.1", new[] { "choose_reception_floor", "set_reception_librarians", "set_reception_view", "open_reception_editor", "get_guest", "start_reception" } },
             { "2.2", new[] { "get_combat_page", "get_game_state" } },
             { "2.3.1", new[] { "roll_speed_dice" } },
-            { "2.3.2", new[] { "play_card", "remove_card", "auto_assign_cards", "clear_all_cards" } },
+            { "2.3.2", new[] { "play_card", "remove_card", "switch_clash_target", "auto_assign_cards", "clear_all_cards" } },
             { "2.3.3", new[] { "start_combat", "set_quick_mode" } },
             { "2.3", new[] { "get_combat_log", "get_game_state" } },
             { "2.3.10", new[] { "get_guest", "get_librarian" } },

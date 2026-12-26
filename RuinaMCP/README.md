@@ -46,8 +46,8 @@ covers it.
 
 | Tool | When | What it does |
 |---|---|---|
-| `get_game_state(changes_only)` | any time | Snapshot (see below). With `changes_only`, only what changed since the last state returned (see below). |
-| `wait_for_input(timeout_seconds, changes_only)` | any time | Blocks until the game waits for the agent and the screen has settled, then returns the snapshot. Waits 45 s at most (the default), inside a client's 60 s request timeout. |
+| `get_game_state(changes_only, include, page_text)` | any time | Snapshot (see below). `include` and `page_text` return less of a battle (see below). With `changes_only`, only what changed since the last state returned (see below). |
+| `wait_for_input(timeout_seconds, changes_only, include, page_text)` | any time | Blocks until the game waits for the agent and the screen has settled, then returns the snapshot. Waits 45 s at most (the default), inside a client's 60 s request timeout. |
 | `get_combat_log(battle, last_n)` | any time | One battle's combat log (see below), with its entry count and the battles still in the log. New entries also come with every snapshot. |
 | `get_screen(include_texts)` | any time | Every element a mouse click would reach (id, label, component, object name, rectangle) and the visible text. A label is the element's text, else a name from the game object behind it (a battle unit's name and id, a speed die's unit and index, a timeline icon's receptions, a hover tooltip), else the object's name in words. |
 | `click(id)` / `click_at(x, y)` | `ui` | A full simulated mouse click on an element or position. |
@@ -60,7 +60,7 @@ covers it.
 | `continue_tutorial` | a tutorial panel or tutorial manual page (`tutorial` in the state) | A click on the game's first-time tutorial: the panel's next step, or the next manual page. When the battle tutorial waits for an action instead (`tutorial.waiting_for`), it says which and refuses; `play_card` does the walk-through's card steps. |
 | `fast_forward_story` | `story` | Turns on the story's fast-forward and waits for the segment to end, then returns all of its lines in one result (as `open_story_log` lists them, from the segment's first line). While a story is still loading it refuses and says to call `wait_for_input` first. Stops early at choices, a popup or tutorial, or after 45 s, inside a client's 60 s request timeout (`stopped` says which; fast-forward pauses, and calling again plays on). Where a line brings a new background or changes a character's appearance, it pauses about a second and keeps a screenshot: the line's `image_id`. |
 | `watch_opening` | the opening movie (scene `opening`) | Lets the opening movie play to its end (about 108 s), then returns the lyrics its subtitles showed, each with the video time it appeared at, from the start of the movie. Returns after 45 s at most; call again for the rest. The state's `opening.lyric` is the line shown now. The song itself can't be heard. |
-| `get_keypage_appearance(unit_id)` | battle, `assign_cards` only | One unit alone as it is drawn now, as a PNG on a transparent background: its current form and pose, with its own effects and particles (the battle's screen filters aren't applied). Shows a mid-battle change of form, which the state gives only as a new `name`. |
+| `get_keypage_appearance(unit_id)` | battle, `assign_cards` only | One unit alone as it is drawn now, as a PNG on a transparent background: its current form and pose, with its own effects and particles (the battle's screen filters aren't applied). Shows a mid-battle change of form, which the state gives as a new `appearance` on the unit; the text with the picture names the same `appearance`. |
 | `get_librarian_appearance(floor, slot)` | library screens with a librarian list (a floor's screen, a librarian's screen, key page or combat page screen, reception setup), for the librarians that list shows | One librarian alone as the library draws them, as a PNG on a transparent background: key page outfit, customized look and equipped battle symbols, standing. The same figure the screen's list and Librarian Info show, rendered on its own. |
 | `get_image(image_id)` | any (in `tools_now` once an image is kept) | An image another tool kept, by id (`fast_forward_story`'s screenshots). Kept in memory for the game session, the latest 100. |
 | `skip_story` | `story` | The story's skip button. |
@@ -110,15 +110,16 @@ covers it.
 | `get_guest(index)` | reception setup | One guest's key page (stats, resistances, passives) and deck, as the guest panel shows; not for `???` guests. |
 | `start_reception` | reception setup | The start button. |
 | `close_battle_result` | result screen | The button back to the library. The result is in the state as `library.battle_result`. |
-| `roll_speed_dice` | `roll_speed_dice` | Stops the speed dice (Space). Returns once card assignment opens. Like a gamepad press, it also hides the quotes beside the portraits after 2 s; a mouse player hides them by passing the cursor over them, which never happens here. |
-| `play_card(librarian_id, die, page_handle, target_id, target_die)` | `assign_cards` | Puts a page on a die, aimed at a target die, then lets the screen show it for a moment before returning. Works for hand pages, personal E.G.O and floor E.G.O. |
-| `remove_card(librarian_id, die)` | `assign_cards` | Returns a die's page to the hand. |
+| `roll_speed_dice(include, page_text)` | `roll_speed_dice` | Stops the speed dice (Space). Returns the snapshot once card assignment opens. Like a gamepad press, it also hides the quotes beside the portraits after 2 s; a mouse player hides them by passing the cursor over them, which never happens here. |
+| `play_card(librarian_id, die, page_handle, target_id, target_die)` | `assign_cards` | Puts a page on a die, aimed at a target die, shown as a player's clicks (about 0.8 s) before returning: hover and click the librarian's die (the arrows aimed at it, then the hand), hover and click the page (it shows at the top, with the dotted preview arrow; the hand's E.G.O toggle is flipped first if needed), move to the target die and hover it (the target's page shows too), then double-click it: the first click places the page, the second selects the die so its arrows stay up until the next play or combat. During the battle tutorial, or if a step can't be shown, the page goes on directly. Works for hand pages, personal E.G.O and floor E.G.O. The result's `clash` says whether the page clashes (the target die's page aims back at this die), as `page.clash` in the state; it's absent for instant pages and where the reception hides the enemies' targets. `redirected_from` (`unit_id`, `unit_die`) is there when the play pulled the target die into the clash: the die it aimed at before. |
+| `remove_card(librarian_id, die)` | `assign_cards` | Returns a die's page to the hand, shown as a player's clicks (about 0.45 s): hover and click the die (the librarian's hand opens; skipped if it's already open on that die), right-click it, and the page slides back into the hand. An enemy die the page had pulled into a clash goes back to its own target. |
+| `switch_clash_target(enemy_id, die)` | `assign_cards` | Tab on an enemy die that two or more librarian dice aim at and could take the clash of (faster than it): the clash moves to the next of them. Shown as hovering and clicking the die (the switch-target indicator lights up; skipped if it's already selected) and then Tab (about 0.55 s). Returns `target_id`/`target_die`, the librarian die it now clashes with, and `cycle`, the order Tab goes through. Refused when the indicator wouldn't light up. |
 | `auto_assign_cards` / `clear_all_cards` | `assign_cards` | The game's own P / Backspace. |
-| `start_combat(combat_start_wait_for)` | `assign_cards` | Starts the scene's combat. `combat_start_wait_for` (optional, exactly one of `ShyLookAbno` or `LookOfTheDay`, each a face 0-4) first waits until that Today's Shy Look face is showing, since faces change faster than a client can react: `ShyLookAbno` is the enemy's face (its abnormality battle or Hod's Realization) and always starts combat on it; `LookOfTheDay` is the face on a librarian's Look of the Day abno page, and imitates a person's reflexes: 5% of the time the confirm comes just late, on the page's next face. Refused, with the usage, in a battle without the one named. The result's `face_at_combat_start` says which face combat started on. |
+| `start_combat(combat_start_wait_for)` | `assign_cards` | Starts the scene's combat. `combat_start_wait_for` (optional, exactly one of `ShyLookAbno` or `LookOfTheDay`, each a face 0-4) first waits until that Today's Shy Look face is showing, since faces change faster than a client can react: `ShyLookAbno` is the enemy's face (its abnormality battle or Hod's Realization) and always starts combat on it; `LookOfTheDay` is the face on a librarian's Look of the Day abno page, and imitates a person's reflexes: 5% of the time the confirm comes just late, on the page's next face. Refused, with the usage, in a battle without the one named. The result's `face_at_combat_start` says which face combat started on. Quotes said during combat (on a kill, on dying, on an ally's death) fade 3 s after the clash or attack they came in ends, instead of staying up until the next roll. |
 | `set_quick_mode(on)` | any battle | The Quick Mode toggle; `battle.quick_mode` shows its state. |
-| `choose_emotion_card(index, target_id?)` | `choose_emotion_card` | Picks an abnormality page. Pages that apply to one librarian need `target_id`, or a later `choose_emotion_target`. |
-| `choose_emotion_target(librarian_id)` | `choose_emotion_target` | Chooses the librarian who gets that page. |
-| `choose_floor_ego(index)` | `choose_floor_ego` | Picks a floor E.G.O page. |
+| `choose_emotion_card(index, target_id?)` | `choose_emotion_card` | Picks an abnormality page, after 0.3 s for the panel to finish fading in. Pages that apply to one librarian need `target_id` (chosen 0.6 s after the page), or a later `choose_emotion_target`. |
+| `choose_emotion_target(librarian_id)` | `choose_emotion_target` | Chooses the librarian who gets that page, at least 0.6 s after the page was picked. |
+| `choose_floor_ego(index)` | `choose_floor_ego` | Picks a floor E.G.O page, after 0.3 s for the panel to finish fading in. |
 
 **Library tools work only where the game shows that information or has that button.** Each edit tool stands
 for a button on one screen, and each read tool for what a screen shows; each refuses unless its screen is open.
@@ -160,15 +161,19 @@ example "not enough light", "cannot target die 2 of unit 7. Valid target units f
   "tools_now": ["get_game_state", "take_screenshot", "play_card", ...],
   "battle": {
     "stage_id": "...", "wave": 1, "scene_number": 2, "phase": "ApplyLibrarianCardPhase",
+    "map": { "name": "The 8 o’Clock Circus", "id": "InvitationMap_Circus", "kind": "reception" },   // kind: floor | reception | abnormality | ego (brought by an E.G.O page)
+    "music": { "name": "Enemy theme 1", "id": "...", "side": "enemies" },   // side: librarians | enemies | scripted (set by the fight itself); null: none playing
     "time_left": -1,                 // seconds left on The Price of Silence's / the Time page's clock while pages are assigned; -1: none
     "floor": { "sephirah": "Malkuth", "emotion_level": 1, "floor_ego_pages": [ ... ] },
     "choice": { ... },               // only while an emotion / E.G.O pick is open
     "librarians": [{
-      "id": 3, "name": "...", "hp": 54, "max_hp": 60, "stagger": 40, "max_stagger": 40, "staggered": false,
+      "id": 3, "name": "...", "appearance": "...",   // the game's name for the form drawn now; get_keypage_appearance shows it
+      "hp": 54, "max_hp": 60, "stagger": 40, "max_stagger": 40, "staggered": false,
       "light_available": 3, "light_reserved": 1, "light_max": 4,   // the light pips: lit, dimmed, total
       "emotion_level": 1, "emotion_coins": 2, "emotion_coins_needed": 3,
       "resistances": { "slash": { "hp": "Normal", "stagger": "Weak" }, "penetrate": { ... }, "hit": { ... } },
       "speed_dice": [{ "die": 0, "speed": 5, "broken": false,
+                       "aimed_at_by": [{ "unit_id": 7, "unit_die": 0 }],   // enemy dice also have "can_switch_clash"
                        "page": { "handle": 12, "name": "...", "target_id": 7, "target_die": 0, "clash": true, ... } }],
       "status_effects": [{ "name": "Strength", "stack": 1, "desc": "..." }],
       "abnormality_pages": [{ "name": "...", "desc": "...", ... }],   // Today's Shy Look's page adds "face" (0-4)
@@ -183,7 +188,25 @@ example "not enough light", "cannot target die 2 of unit 7. Valid target units f
 }
 ```
 
-**Only the changes.** `get_game_state`, `wait_for_input` and `roll_speed_dice` remember the last state they returned.
+**Only some parts.** More than half of a battle state is rules text that rarely changes. `get_game_state`,
+`wait_for_input` and `roll_speed_dice` take `include`, a list of the parts to return (default: all), and
+`page_text` (default true); `false` leaves out pages' dice and effect text.
+
+| Part | What it holds |
+|---|---|
+| `stage` | stage, wave, scene, phase, Quick Mode, map, music, the floor's name and emotion level |
+| `units` | `appearance`, HP, stagger, emotion, light, enemies' `hand_count`, resistances |
+| `effects` | status effects, passives, abnormality pages, Today's Shy Look's `face` |
+| `hand` | librarians' pages and light, enemies' `hand_count`, floor E.G.O pages |
+| `dice` | speed dice: speed, page, target, `clash`, `aimed_at_by`, `can_switch_clash` |
+| `log` | new combat log entries |
+
+Every state keeps each unit's id, name, slot and `dead`, plus `time_left`, an open `choice` and the end banner.
+Without `log`, new entries aren't marked as delivered: the next state that includes the log has them (the
+newest 150, about two or three scenes; `get_combat_log` has the rest). Outside battle only `log` makes a difference.
+
+**Only the changes.** `get_game_state`, `wait_for_input` and `roll_speed_dice` remember the last state they returned
+for each combination of `include` and `page_text`, and compare only with that one.
 With `changes_only: true`, the first two return `scene` and `awaiting` plus `changes`: a JSON Merge Patch (RFC 7396)
 against that state. Members that changed are given, `null` marks one that is gone or became null (a merge patch
 can't tell them apart), and unchanged ones are left out. Lists whose items carry `id` (units), `handle` (pages) or
@@ -206,8 +229,18 @@ resource notifications work. Revision 2026-07-28 replaces `resources/subscribe` 
 which this server doesn't offer yet.
 
 The battle state holds what the unit panel and the arrows show, no more. `clash` follows the arrow UI's rule:
-the target die's page aims back at this die. Area pages list their other targets in `also_targets`. Enemy
+the target die's page aims back at this die. Area pages list their other targets in `also_targets`. `aimed_at_by`
+is the same arrows from the other end: every die whose page aims at this one (`area: true` for an area page's
+other targets), so an enemy die that aims at a librarian's die without `clash` is an attack nothing answers.
+`can_switch_clash` says whether `switch_clash_target` works on an enemy's die. Where the reception hides the
+enemies' targets, librarians' dice have no `aimed_at_by` and enemies' dice no `can_switch_clash`. Enemy
 resistances come from the same text as the panel's.
+
+The game has no display names for its maps and tracks, so `name` in `map` and `music` is this mod's own label
+(`BattleSceneryNames`) and `id` the game's: the prefab's or audio file's name. One without a label, such as a mod's,
+has its `id` as its name. `music` is what's playing, which isn't always the track the map lists. Both are read
+when the state is asked for (`BattleScenery`), and the combat log doesn't note when they change: compare states, or use
+`changes_only`. A map an E.G.O page brings up only during combat is usually gone by the next state.
 
 The **combat log** records what a player sees play out during combat: `clash` and `one_sided` (who used which
 page on whom), `mass_attack` (who used which mass page, `kind` summation or individual, and each of its
@@ -286,9 +319,9 @@ fields a response can have and leave room for more, so adding a field to a respo
 **All game access is on Unity's main thread.** Nothing in the game is thread-safe. Each tool call queues
 a step function that the dispatcher (`MainThread`, a hidden `MonoBehaviour`) calls once per frame until
 it returns a result. One call can therefore span many frames: `wait_for_input` waits out combat,
-`start_combat` waits out the game's 1.5 s input lock after the dice roll, `play_card` gives the placed page a
-moment on screen, and `choose_emotion_card` waits for the librarian selectors to open. Tools that stand for
-a player's clicks (`play_card`, `burn_books`, `add_to_deck`, `remove_from_deck`, `equip_key_page`, `equip_battle_symbol`, `set_customization`, `send_invitation`, the attribution toggles) time
+`start_combat` waits out the game's 1.5 s input lock after the dice roll, `play_card`, `remove_card` and `switch_clash_target` show a player's clicks
+(`BattleClicks`), and `choose_emotion_card` and `choose_floor_ego` let their panel show before they pick. Tools that stand for
+a player's clicks (`play_card`, `remove_card`, `switch_clash_target`, `burn_books`, `add_to_deck`, `remove_from_deck`, `equip_key_page`, `equip_battle_symbol`, `set_customization`, `send_invitation`, the attribution toggles, `attribution_remove_passive`, `release_key_page_passives`) time
 their scrolls and pauses in real time, not frames, so they look the same at any frame rate; the timings are
 in `UiAnimation`. Screenshots run at end
 of frame. The mod sets `Application.runInBackground` so the game keeps ticking while the agent's terminal has

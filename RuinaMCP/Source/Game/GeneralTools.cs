@@ -115,8 +115,8 @@ namespace RuinaMCP.Game
             server.Bind("get_keypage_appearance", args =>
             {
                 int id = Args.Int(args, "unit_id");
-                (string name, byte[] png) = MainThread.Run(() => UnitAppearance.Capture(id));
-                return ToolResult.Text(name + " (unit " + id + ") as drawn now").AddImage(png, "image/png");
+                (string name, string form, byte[] png) = MainThread.Run(() => UnitAppearance.Capture(id));
+                return ToolResult.Text(name + " (unit " + id + ", appearance " + form + ") as drawn now").AddImage(png, "image/png");
             });
 
             server.Bind("get_librarian_appearance", args =>
@@ -451,7 +451,7 @@ namespace RuinaMCP.Game
             server.Bind("release_key_page_passives", args =>
             {
                 int id = Args.Int(args, "instance_id");
-                return ToolResult.Json(MainThread.Run(() => PassiveAttribution.ReleaseAll(id)));
+                return ToolResult.Json(MainThread.Poll(PassiveAttribution.ReleaseAllSteps(id), 30));
             });
 
             server.Bind("get_passive_attribution", _ => ToolResult.Json(MainThread.Run(PassiveAttribution.Read)));
@@ -472,7 +472,7 @@ namespace RuinaMCP.Game
             server.Bind("attribution_remove_passive", args =>
             {
                 int slot = Args.Int(args, "slot");
-                return ToolResult.Json(MainThread.Run(() => PassiveAttribution.RemovePassive(slot)));
+                return ToolResult.Json(MainThread.Poll(PassiveAttribution.RemovePassiveSteps(slot), 30));
             });
 
             server.Bind("set_attribution_filters", args => ToolResult.Json(MainThread.Run(() => AttributionFilters.Set(args))));

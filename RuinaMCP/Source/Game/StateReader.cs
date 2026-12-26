@@ -111,7 +111,13 @@ namespace RuinaMCP.Game
         /// <summary>The state, or a clear tool error if it can't be read right now.</summary>
         public static JsonObject Snapshot()
         {
-            JsonObject state = TrySnapshot();
+            return Snapshot(StateView.Full);
+        }
+
+        /// <summary>The state with only the parts the view asks for.</summary>
+        public static JsonObject Snapshot(StateView view)
+        {
+            JsonObject state = TrySnapshot(view);
             if (state == null)
             {
                 throw new ToolException(UnreadableMessage);
@@ -124,13 +130,13 @@ namespace RuinaMCP.Game
         /// change; the agent should wait that out, not see an internal exception. The exception still goes to
         /// Player.log (once per distinct message) so a real bug stays visible.
         /// </summary>
-        public static JsonObject TrySnapshot()
+        public static JsonObject TrySnapshot(StateView view)
         {
             try
             {
                 using (SceneObjects.Read())
                 {
-                    return BuildSnapshot();
+                    return BuildSnapshot(view);
                 }
             }
             catch (ToolException)
@@ -148,7 +154,7 @@ namespace RuinaMCP.Game
             }
         }
 
-        private static JsonObject BuildSnapshot()
+        private static JsonObject BuildSnapshot(StateView view)
         {
             string awaiting = CurrentAwaiting(out Awaiting battleAwaiting);
             string scene = GameAccess.SceneName();
@@ -227,12 +233,17 @@ namespace RuinaMCP.Game
             }
             if (battleAwaiting != Awaiting.NotInBattle)
             {
-                state["battle"] = BattleSnapshot(battleAwaiting);
+                state["battle"] = BattleSnapshot(battleAwaiting, view);
             }
             else if (scene == "library" && overlay == null)
             {
                 // With a game window open, the library screen underneath is covered and takes no input.
                 state["library"] = LibrarySnapshot();
+            }
+            if (!view.Has(StateSections.Log))
+            {
+                // Not taken, so the entries stay new for the next state that includes the log.
+                return state;
             }
             // Last, so entries are only marked as delivered once the rest of the state was read successfully.
             List<object> log = CombatLog.TakeNew(150, out bool truncated);
@@ -408,7 +419,7 @@ namespace RuinaMCP.Game
                     tools.Add("roll_speed_dice");
                     break;
                 case "assign_cards":
-                    tools.AddRange(new object[] { "play_card", "remove_card", "auto_assign_cards", "clear_all_cards", "start_combat", "get_keypage_appearance" });
+                    tools.AddRange(new object[] { "play_card", "remove_card", "switch_clash_target", "auto_assign_cards", "clear_all_cards", "start_combat", "get_keypage_appearance" });
                     break;
                 case "choose_emotion_card":
                     tools.Add("choose_emotion_card");
@@ -783,21 +794,28 @@ namespace RuinaMCP.Game
             };
         }
 
-        private static JsonObject BattleSnapshot(Awaiting awaiting)
+        private static JsonObject BattleSnapshot(Awaiting awaiting, StateView view)
         {
             StageController stage = GameAccess.Stage;
             StageModel model = stage.GetStageModel();
-            var battle = new JsonObject
+            var battle = new JsonObject();
+            if (view.Has(StateSections.Stage))
             {
-                { "stage_id", GameAccess.IdText(model.ClassInfo.id) },
-                { "wave", stage.CurrentWave }, // StageController.CurrentWave counts from 1
-                { "scene_number", stage.RoundTurn },
-                { "phase", stage.Phase.ToString() },
+                battle["stage_id"] = GameAccess.IdText(model.ClassInfo.id);
+                battle["wave"] = stage.CurrentWave; // StageController.CurrentWave counts from 1
+                battle["scene_number"] = stage.RoundTurn;
+                battle["phase"] = stage.Phase.ToString();
                 // The "Quick Mode : ON/OFF" toggle at the top left (RencounterManager.playAuto).
-                { "quick_mode", SceneObjects.Singleton<RencounterManager>() != null && SceneObjects.Singleton<RencounterManager>().playAuto },
-                // The clock drawn while pages are assigned (The Price of Silence, the Time page); -1 for none.
-                { "time_left", TimedMechanics.TimeLeft() },
-            };
+                battle["quick_mode"] = SceneObjects.Singleton<RencounterManager>() != null && SceneObjects.Singleton<RencounterManager>().playAuto;
+            }
+            if (view.Has(StateSections.Stage))
+            {
+                battle["map"] = BattleScenery.Map();
+                battle["music"] = BattleScenery.Music();
+            }
+            // In every view, as are the end banner, the note and the open choice: they say what to do now.
+            // The clock drawn while pages are assigned (The Price of Silence, the Time page); -1 for none.
+            battle["time_left"] = TimedMechanics.TimeLeft();
             JsonObject endBanner = InputActions.EndBanner();
             if (endBanner != null)
             {
@@ -809,21 +827,26 @@ namespace RuinaMCP.Game
             }
 
             StageLibraryFloorModel floor = stage.GetCurrentStageFloorModel();
-            if (floor != null)
+            if (floor != null && view.Has(StateSections.Stage | StateSections.Hand))
             {
-                var egoPages = new List<object>();
-                foreach (BattleDiceCardModel c in Singleton<SpecialCardListModel>.Instance.GetHand())
+                var floorJson = new JsonObject();
+                if (view.Has(StateSections.Stage))
                 {
-                    JsonObject j = CardJson(c, null, true);
-                    j["cooling_down"] = !Singleton<SpecialCardListModel>.Instance.ExistEgoCardHand(c);
-                    egoPages.Add(j);
+                    floorJson["sephirah"] = floor.Sephirah.ToString();
+                    floorJson["emotion_level"] = floor.team.emotionLevel;
                 }
-                battle["floor"] = new JsonObject
+                if (view.Has(StateSections.Hand))
                 {
-                    { "sephirah", floor.Sephirah.ToString() },
-                    { "emotion_level", floor.team.emotionLevel },
-                    { "floor_ego_pages", egoPages },
-                };
+                    var egoPages = new List<object>();
+                    foreach (BattleDiceCardModel c in Singleton<SpecialCardListModel>.Instance.GetHand())
+                    {
+                        JsonObject j = ForView(CardJson(c, null, true), view);
+                        j["cooling_down"] = !Singleton<SpecialCardListModel>.Instance.ExistEgoCardHand(c);
+                        egoPages.Add(j);
+                    }
+                    floorJson["floor_ego_pages"] = egoPages;
+                }
+                battle["floor"] = floorJson;
             }
 
             JsonObject choice = EmotionChoiceJson(awaiting);
@@ -832,15 +855,20 @@ namespace RuinaMCP.Game
                 battle["choice"] = choice;
             }
 
+            if (!view.Has(StateSections.Units | StateSections.Effects | StateSections.Hand | StateSections.Dice))
+            {
+                return battle;
+            }
+            Dictionary<string, List<object>> aims = view.Has(StateSections.Dice) ? AimedAt() : null;
             var librarians = new List<object>();
             foreach (BattleUnitModel u in BattleObjectManager.instance.GetList(Faction.Player))
             {
-                librarians.Add(UnitJson(u, awaiting));
+                librarians.Add(UnitJson(u, awaiting, view, aims));
             }
             var enemies = new List<object>();
             foreach (BattleUnitModel u in BattleObjectManager.instance.GetList(Faction.Enemy))
             {
-                enemies.Add(UnitJson(u, awaiting));
+                enemies.Add(UnitJson(u, awaiting, view, aims));
             }
             battle["librarians"] = librarians;
             battle["enemies"] = enemies;
@@ -985,13 +1013,86 @@ namespace RuinaMCP.Game
             return card;
         }
 
-        private static JsonObject UnitJson(BattleUnitModel u, Awaiting awaiting)
+        /// <summary>A page as the view wants it: without page_text, its dice and effect text are left out.</summary>
+        private static JsonObject ForView(JsonObject page, StateView view)
         {
-            StageController stage = GameAccess.Stage;
-            bool isLibrarian = u.faction == Faction.Player;
-            bool hideDetails = !isLibrarian && stage.IsHideEnemyDiceAbilityInfo();
-            bool hideTargets = !isLibrarian && !stage.IsVisibleEnemyTarget();
+            if (view.PageText)
+            {
+                return page;
+            }
+            var slim = new JsonObject();
+            foreach (KeyValuePair<string, object> kv in page)
+            {
+                if (kv.Key != "dice" && kv.Key != "effect")
+                {
+                    slim[kv.Key] = kv.Value;
+                }
+            }
+            return slim;
+        }
 
+        /// <summary>
+        /// Every speed die's attackers, by DieKey: the dice whose pages aim at it, as the arrows on screen show. Area
+        /// pages' other targets count too, marked "area". Enemies' aims are left out where the reception hides them.
+        /// </summary>
+        private static Dictionary<string, List<object>> AimedAt()
+        {
+            var aims = new Dictionary<string, List<object>>();
+            void Add(BattleUnitModel target, int targetDie, BattleUnitModel from, int fromDie, bool area)
+            {
+                if (target == null)
+                {
+                    return;
+                }
+                string key = DieKey(target, targetDie);
+                if (!aims.TryGetValue(key, out List<object> list))
+                {
+                    aims[key] = list = new List<object>();
+                }
+                var aim = new JsonObject { { "unit_id", from.id }, { "unit_die", fromDie } };
+                if (area)
+                {
+                    aim["area"] = true;
+                }
+                list.Add(aim);
+            }
+
+            bool enemyTargetsShown = GameAccess.Stage.IsVisibleEnemyTarget();
+            foreach (BattleUnitModel u in BattleObjectManager.instance.GetAliveList(false))
+            {
+                List<BattlePlayingCardDataInUnitModel> slots = u.cardSlotDetail.cardAry;
+                if (slots == null || (u.faction != Faction.Player && !enemyTargetsShown))
+                {
+                    continue;
+                }
+                for (int i = 0; i < slots.Count; i++)
+                {
+                    BattlePlayingCardDataInUnitModel playing = slots[i];
+                    if (playing == null || playing.card == null)
+                    {
+                        continue;
+                    }
+                    Add(playing.target, playing.targetSlotOrder, u, i, false);
+                    if (playing.subTargets != null)
+                    {
+                        foreach (BattlePlayingCardDataInUnitModel.SubTarget sub in playing.subTargets)
+                        {
+                            Add(sub.target, sub.targetSlotOrder, u, i, true);
+                        }
+                    }
+                }
+            }
+            return aims;
+        }
+
+        private static string DieKey(BattleUnitModel unit, int die)
+        {
+            return unit.id + ":" + die;
+        }
+
+        private static JsonObject UnitJson(BattleUnitModel u, Awaiting awaiting, StateView view, Dictionary<string, List<object>> aims)
+        {
+            bool isLibrarian = u.faction == Faction.Player;
             var unit = new JsonObject
             {
                 { "id", u.id },
@@ -1003,40 +1104,85 @@ namespace RuinaMCP.Game
             {
                 return unit;
             }
-            unit["hp"] = (int)Math.Ceiling(u.hp);
-            unit["max_hp"] = u.MaxHp;
-            unit["stagger"] = u.breakDetail.breakGauge;
-            unit["max_stagger"] = u.breakDetail.GetDefaultBreakGauge();
-            unit["staggered"] = u.turnState == BattleUnitTurnState.BREAK || u.IsBreakLifeZero();
-            unit["emotion_level"] = u.emotionDetail.EmotionLevel;
-            unit["emotion_coins"] = u.emotionDetail.AllEmotionCoins.Count;
-            unit["emotion_coins_needed"] = u.emotionDetail.MaximumCoinNumber;
             if (isLibrarian)
             {
-                // The light pips: lit = available, dimmed = reserved by pages already on dice this scene (returned if
-                // those pages are removed), max = number of pips.
-                unit["light_available"] = u.cardSlotDetail.PlayPoint - u.cardSlotDetail.ReservedPlayPoint;
-                unit["light_reserved"] = u.cardSlotDetail.ReservedPlayPoint;
-                unit["light_max"] = u.cardSlotDetail.GetMaxPlayPoint();
                 unit["controllable"] = u.IsControlable();
             }
-            else
+            if (view.Has(StateSections.Units))
             {
-                // The unit panel shows enemies' page count (their pages themselves stay hidden).
-                unit["hand_count"] = u.allyCardDetail.GetHand().Count;
-            }
-            // As the unit panel shows them (BattleUnitInformationUI.SetOpenData).
-            var resist = new JsonObject();
-            foreach (BehaviourDetail d in new[] { BehaviourDetail.Slash, BehaviourDetail.Penetrate, BehaviourDetail.Hit })
-            {
-                resist[d.ToString().ToLowerInvariant()] = new JsonObject
+                string form = UnitAppearance.FormName(u);
+                if (form != null)
                 {
-                    { "hp", Clean(u.GetResistHP_Text(d)) },
-                    { "stagger", Clean(u.GetResistBP_Text(d)) },
-                };
+                    unit["appearance"] = form;
+                }
+                unit["hp"] = (int)Math.Ceiling(u.hp);
+                unit["max_hp"] = u.MaxHp;
+                unit["stagger"] = u.breakDetail.breakGauge;
+                unit["max_stagger"] = u.breakDetail.GetDefaultBreakGauge();
+                unit["staggered"] = u.turnState == BattleUnitTurnState.BREAK || u.IsBreakLifeZero();
+                unit["emotion_level"] = u.emotionDetail.EmotionLevel;
+                unit["emotion_coins"] = u.emotionDetail.AllEmotionCoins.Count;
+                unit["emotion_coins_needed"] = u.emotionDetail.MaximumCoinNumber;
             }
-            unit["resistances"] = resist;
+            // Light goes with the hand too: it decides which pages can be played.
+            if (view.Has(StateSections.Units | StateSections.Hand))
+            {
+                if (isLibrarian)
+                {
+                    // The light pips: lit = available, dimmed = reserved by pages already on dice this scene (returned if
+                    // those pages are removed), max = number of pips.
+                    unit["light_available"] = u.cardSlotDetail.PlayPoint - u.cardSlotDetail.ReservedPlayPoint;
+                    unit["light_reserved"] = u.cardSlotDetail.ReservedPlayPoint;
+                    unit["light_max"] = u.cardSlotDetail.GetMaxPlayPoint();
+                }
+                else
+                {
+                    // The unit panel shows enemies' page count (their pages themselves stay hidden).
+                    unit["hand_count"] = u.allyCardDetail.GetHand().Count;
+                }
+            }
+            if (view.Has(StateSections.Units))
+            {
+                // As the unit panel shows them (BattleUnitInformationUI.SetOpenData).
+                var resist = new JsonObject();
+                foreach (BehaviourDetail d in new[] { BehaviourDetail.Slash, BehaviourDetail.Penetrate, BehaviourDetail.Hit })
+                {
+                    resist[d.ToString().ToLowerInvariant()] = new JsonObject
+                    {
+                        { "hp", Clean(u.GetResistHP_Text(d)) },
+                        { "stagger", Clean(u.GetResistBP_Text(d)) },
+                    };
+                }
+                unit["resistances"] = resist;
+            }
+            if (view.Has(StateSections.Dice))
+            {
+                unit["speed_dice"] = SpeedDiceJson(u, awaiting, view, aims);
+            }
+            if (view.Has(StateSections.Effects))
+            {
+                AddEffects(unit, u);
+            }
+            if (isLibrarian && view.Has(StateSections.Hand))
+            {
+                var hand = new List<object>();
+                foreach (BattleDiceCardModel c in GameAccess.PlayableSources(u, out _))
+                {
+                    // With an owner, CardJson adds playable/target_ids, which only mean something while assigning.
+                    hand.Add(ForView(CardJson(c, awaiting == Awaiting.AssignCards ? u : null, false), view));
+                }
+                unit["hand"] = hand;
+            }
+            return unit;
+        }
 
+        private static List<object> SpeedDiceJson(BattleUnitModel u, Awaiting awaiting, StateView view, Dictionary<string, List<object>> aims)
+        {
+            StageController stage = GameAccess.Stage;
+            bool isLibrarian = u.faction == Faction.Player;
+            bool hideDetails = !isLibrarian && stage.IsHideEnemyDiceAbilityInfo();
+            bool enemyTargetsShown = stage.IsVisibleEnemyTarget();
+            bool hideTargets = !isLibrarian && !enemyTargetsShown;
             var dice = new List<object>();
             bool diceRolled = awaiting == Awaiting.AssignCards || stage.Phase > StageController.StagePhase.ApplyLibrarianCardPhase;
             // speedDiceResult is null until the unit's first roll (scene start, units that join mid-battle).
@@ -1059,17 +1205,15 @@ namespace RuinaMCP.Game
                 if (playing != null && playing.card != null)
                 {
                     BattleDiceCardModel shown = isLibrarian ? playing.card : PreviewedCard(playing.card);
-                    JsonObject page = hideDetails ? new JsonObject { { "name", shown.GetName() } } : CardJson(shown, null, false);
+                    JsonObject page = hideDetails ? new JsonObject { { "name", shown.GetName() } } : ForView(CardJson(shown, null, false), view);
                     if (!hideTargets && playing.target != null)
                     {
                         page["target_id"] = playing.target.id;
                         page["target_die"] = playing.targetSlotOrder;
-                        // The arrow UI's clash rule (BattleUnitTargetArrowManagerUI.UpdateTargetListData): the target
-                        // die's page aims back at this die. It draws the clash arrow only where enemy targets show.
-                        bool targetHidden = playing.target.faction != Faction.Player && !stage.IsVisibleEnemyTarget();
-                        if (!targetHidden)
+                        bool? clash = Clashes(playing, u, i);
+                        if (clash.HasValue)
                         {
-                            page["clash"] = AimsBack(playing.target, playing.targetSlotOrder, u, i);
+                            page["clash"] = clash.Value;
                         }
                         if (playing.subTargets != null && playing.subTargets.Count > 0)
                         {
@@ -1086,10 +1230,23 @@ namespace RuinaMCP.Game
                     }
                     die["page"] = page;
                 }
+                // On a librarian's die the attackers are enemies, so where their targets are hidden it says nothing.
+                if (!isLibrarian || enemyTargetsShown)
+                {
+                    die["aimed_at_by"] = aims.TryGetValue(DieKey(u, i), out List<object> attackers) ? attackers : new List<object>();
+                }
+                if (!isLibrarian && enemyTargetsShown && awaiting == Awaiting.AssignCards)
+                {
+                    die["can_switch_clash"] = BattleActions.CanSwitchClash(u, i);
+                }
                 dice.Add(die);
             }
-            unit["speed_dice"] = dice;
+            return dice;
+        }
 
+        /// <summary>Status effects, abnormality pages, passives and Today's Shy Look's face.</summary>
+        private static void AddEffects(JsonObject unit, BattleUnitModel u)
+        {
             unit["status_effects"] = BufsJson(u.bufListDetail.GetActivatedBufList());
             List<object> ready = BufsJson(u.bufListDetail.GetReadyBufList());
             if (ready.Count > 0)
@@ -1128,18 +1285,20 @@ namespace RuinaMCP.Game
             {
                 unit["face"] = face.Value;
             }
+        }
 
-            if (isLibrarian)
+        /// <summary>
+        /// Whether the page on a unit's die clashes, by the arrow UI's rule
+        /// (BattleUnitTargetArrowManagerUI.UpdateTargetListData): the target die's page aims back at this die. Null
+        /// where the reception hides the enemies' targets, since no clash arrow is drawn there.
+        /// </summary>
+        public static bool? Clashes(BattlePlayingCardDataInUnitModel playing, BattleUnitModel unit, int die)
+        {
+            if (playing.target.faction != Faction.Player && !GameAccess.Stage.IsVisibleEnemyTarget())
             {
-                var hand = new List<object>();
-                foreach (BattleDiceCardModel c in GameAccess.PlayableSources(u, out _))
-                {
-                    // With an owner, CardJson adds playable/target_ids, which only mean something while assigning.
-                    hand.Add(CardJson(c, awaiting == Awaiting.AssignCards ? u : null, false));
-                }
-                unit["hand"] = hand;
+                return null;
             }
-            return unit;
+            return AimsBack(playing.target, playing.targetSlotOrder, unit, die);
         }
 
         private static bool AimsBack(BattleUnitModel target, int targetDie, BattleUnitModel self, int selfDie)

@@ -1,6 +1,6 @@
 # Ruina MCP: known gaps
 
-What the server can't do, does imperfectly, or deliberately leaves out, as of 2026-12-17. Each entry says what
+What the server can't do, does imperfectly, or deliberately leaves out, as of 2026-12-19. Each entry says what
 an agent sees, the workaround if there is one, and what would close the gap. Remove an entry once it's fixed and
 tested in game; the README documents what works.
 
@@ -20,19 +20,23 @@ games from the opening through Keter's Realization, and saves through the Reverb
 Keter Realization and the final reception), plus targeted checks of each tool against the screen. The MCP/HTTP
 layer, the `ruina://state` resource and `outputSchema`/`structuredContent` were checked with the official MCP
 Python SDK client and Python's `jsonschema`. `smoke_test.py --autoplay` exercises the battle tools but skips
-instant pages. The API file, validator and dispatcher were tested with a throwaway harness that isn't in the
-repository, since it has no test projects.
+instant pages. Every result is checked against its tool's `outputSchema`, and a mismatch is logged ("doesn't
+match its outputSchema" in `Player.log`); none is logged. The API file, validator and dispatcher were tested
+with a throwaway harness that isn't in the repository, since it has no test projects.
 
 **Not tested in game:**
-- `set_customization workshop_outfit`: choosing a Workshop mod's outfit. No loaded mod adds one; the refusals
-  are tested.
-- `clear_all_cards`'s fallback. The game's own clear-all (StageController.SetUnequipCardAll) once threw
-  ArgumentOutOfRangeException in SpeedDiceUI.DeselectCard (Hod's Realization, Laetitia's phase: a librarian had
-  fewer dice than dice UIs); the tool then removes the pages die by die. That state hasn't come up again.
-- `outputSchema` conformance for tools not used yet. Nothing used so far is logged as a mismatch ("doesn't match
-  its outputSchema" in `Player.log`).
+- `set_customization workshop_outfit`: choosing a Workshop mod's outfit. Needs a Workshop mod that adds an
+  outfit; the base game has none. The refusals are tested.
 
 **Safeguards that probably can't fire:**
+- The shown clicks' fallbacks (BattleClicks): when a step can't be shown, the tool acts directly and logs
+  "play_card: could not show the clicks", "remove_card: could not show the clicks" or "switch_clash_target: the
+  switch-target indicator wasn't up" in `Player.log`. The tools first check everything the game's click handlers
+  check, so no known state leads there.
+- `play_card`'s `placed: false` (the page is no longer on the die after the play, so there's no `clash` either) and
+  its "The game adjusted the target" note. BattlePlayingCardSlotDetail.AddCard runs the page script's OnApplyCard
+  before it stores the page on the die with the target it was given, and afterwards only reserves the light and
+  redirects the target die. The base game's OnApplyCard scripts touch neither dice nor targets. Both stay for mods.
 - `close_battle_result`'s "still opening" refusal: the phase turns BattleResult only once the transition ends.
 - `equip_key_page`'s check that the old wearer let go of the page. The one known case (a page worn on a floor
   whose Ensemble battle is won) is refused earlier, as the game covers that card with the floor's emblem.
@@ -69,10 +73,6 @@ repository, since it has no test projects.
   and the few effects the game hard-codes for particular lines in Chapters 1, 6, 7 and 1000 (StoryManager.ClickEvent
   and ChangeDialog). Background names are the game's own: places, episode-numbered illustrations
   (ch8_Malkuth_ep5_1) and some Korean words.
-- **Battle appearance changes aren't described.** When a unit changes form mid-battle (Malkuth's Realization:
-  Angela's five phases, PassiveAbility_105010's ChangeEgoSkin and SetCustomName), the state's `name` follows the
-  new name and the combat log keeps the librarians' remarks on it, but nothing notes the change itself; the new
-  look is seen through `get_keypage_appearance` (the unit alone) or `take_screenshot`.
 - **The opening movie is lyrics only.** `opening.lyric` and `watch_opening` give the song's translated
   subtitles (GameOpeningController's timed list). The video is reachable only through `take_screenshot`, and the
   song itself not at all. Any key or click skips the movie, `watch_opening` included: it then returns the lines
@@ -106,31 +106,36 @@ repository, since it has no test projects.
 - **Saves happen where the game's own screens save.** Library edits set the screens' "changed" flags and save
   when the screen closes or the UI phase changes; reception setup edits aren't saved by themselves (see Vanilla
   behaviour).
-- **Give animations time.** Most UI actions take effect within one frame, so the game never draws what a player
-  would see along the way: deck edits, key page changes, participation toggles and the like just appear done.
-  `burn_books` is the exception: it presses each book's + with 5 frames between presses, then plays the burning
-  animation and result screen. Lists aren't scrolled either: `equip_key_page` and `get_key_page` take any key
-  page, where a player scrolls the key page list to it first. Decided: in the future, put all such animations
-  (and scrolling to what's acted on) behind one server flag, so they can be shown for demonstrations and
-  skipped otherwise.
+- **Tools that stand for a player's clicks show them.** A UI action takes effect within one frame, so done
+  directly the game would never draw what a player sees along the way. The tools the README lists as showing a
+  player's clicks (`play_card`, `remove_card`, `switch_clash_target`, the library's deck, key page, symbol and
+  customization tools, `burn_books`, `send_invitation`, the Passive Attribution tools) scroll lists to what they
+  act on, hover and click it, and pause so each step is drawn, timed in real time (UiAnimation, BattleClicks) so
+  they look the same at any frame rate. Read tools such as `get_key_page` take any item without scrolling.
+  Calls made back to back still show every step, but a game animation that outlasts a step can be cut short by
+  the next one: a donor book's add animation in the Passive Attribution window ends at the next click
+  (PassiveAttribution.SettleBookAnimations), since the window redraws its donor list on each click and an
+  unfinished add animation would otherwise replay every time. Planned: one server flag to turn all of this off
+  where no one is watching.
 
 ## On watch
 
 Seen once, not reproduced. Look again if they come up in another run.
 
-- **A key page's deck lost when moving the page to another librarian.** In one run `equip_key_page` (unequip
-  from the old owner, then equip) left the page with an empty deck, the target librarian reporting 9/9 while
-  still wearing their starter page. The game's own equip button keeps the deck; two later attempts kept it too.
+- **A key page's deck lost when moving the page to another librarian.** Once, `equip_key_page` (unequip from the
+  old owner, then equip) left the page with an empty deck, the target librarian reporting 9/9 while still
+  wearing their starter page. The game's own equip button keeps the deck, and so did `equip_key_page` on every
+  other attempt.
 - **Credenza rematches skip reception setup.** "Will you enter the book of …? Yes" goes straight into battle
   with the floor's first librarians. Probably the game's own behaviour, not confirmed.
 
 ## Vanilla behaviour, not bugs
 
+The server reports these as the game does them. They look like bugs to an agent.
+
 - **Index Proselytes has no post-battle story.** Its stage names story 5_6_2, which doesn't exist (The Index's
   group in Chapter 5 has one episode), so the Credenza's Post-Battle button does nothing. `get_credenza` reports
   `has_end_story: false` and `play_credenza_story` refuses, checking the game's story data rather than the stage's entry.
-The server reports these as the game does them. They look like bugs to an agent.
-
 - **Quitting with a library edit screen open loses its edits.** The Esc menu's Quit (UIEscPanel.OnClickEvent,
   which `choose_menu_option quit` calls too), closing the window and Alt+F4 all go straight to
   Application.Quit, and the game saves nothing on quit (GlobalGameManager.OnApplicationQuit is empty), so the
@@ -157,6 +162,11 @@ The server reports these as the game does them. They look like bugs to an agent.
   pick cost 2, close the popup, reopen it, and 3 is lit; the next change applies 3. `set_attribution_filters`
   reports a `note` while the lit buttons and the applied costs differ; setting `costs` again puts them back in
   step.
+- **The game's clear-all (Backspace) can leave pages on dice.** A librarian's speed dice UIs are never removed
+  (SpeedDiceSetter.SetSpeedDicesBeforeRoll only adds), so after a scene with more dice than the current one
+  (Dead Silence's extra die, or Hod's Realization in Laetitia's phase), StageController.SetUnequipCardAll throws
+  ArgumentOutOfRangeException in SpeedDiceUI.DeselectCard and stops partway. `clear_all_cards` then removes the
+  remaining pages die by die and logs "clear_all_cards: the game's clear-all threw" in `Player.log`.
 - **Light restored at full light is lost.** Restoring clamps at `light_max`, which includes light reserved by
   pages already on dice.
 - **An instant page replaces the page on the die it's played on.** `play_card` needs a `die` even for instant

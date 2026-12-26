@@ -117,7 +117,43 @@ namespace RuinaMCP.Game
         }
 
         /// <summary>The Release Passives button of a key page in the key page screen's list (UIInvenEquipPageSlot.OnClickRelaseButton).</summary>
-        public static JsonObject ReleaseAll(int instanceId)
+        /// <summary>
+        /// release_key_page_passives as steps for MainThread.Poll, as a player does it: the key page list scrolls to
+        /// the page if it isn't on screen (then a pause), the page is clicked to show its buttons (then a pause), the
+        /// release button is pressed, and the list gets ClickHoldMs to show the change. A refused press is refused
+        /// before any of that.
+        /// </summary>
+        public static Func<Step<JsonObject>> ReleaseAllSteps(int instanceId)
+        {
+            return UiAnimation.Steps(done => ReleaseAllRun(instanceId, done));
+        }
+
+        private static IEnumerator<int> ReleaseAllRun(int instanceId, Action<JsonObject> done)
+        {
+            BookModel book = CheckRelease(instanceId);
+            UnityEngine.Component list = KeyPageListView.FindList();
+            if (list != null)
+            {
+                bool scrolled = false;
+                IEnumerator<int> scroll = KeyPageListView.ScrollIntoView(list, book, s => scrolled = s);
+                while (scroll.MoveNext())
+                {
+                    yield return scroll.Current;
+                }
+                if (scrolled)
+                {
+                    yield return UiAnimation.PauseMs;
+                }
+                if (list != null && KeyPageListView.OpenMenu(list, book))
+                {
+                    yield return UiAnimation.PauseMs;
+                }
+            }
+            done(ReleaseAll(instanceId));
+            yield return ClickHoldMs;
+        }
+
+        private static BookModel CheckRelease(int instanceId)
         {
             Library.RequireKeyPageEditor();
             BookModel book = Library.RequireKeyPageById(instanceId);
@@ -126,6 +162,12 @@ namespace RuinaMCP.Game
             {
                 throw new ToolException("This key page neither received nor gave passives (the game disables the button).");
             }
+            return book;
+        }
+
+        public static JsonObject ReleaseAll(int instanceId)
+        {
+            BookModel book = CheckRelease(instanceId);
             bool received = book.CanEquipBookByGivePassive();
             if (received)
             {
@@ -289,7 +331,7 @@ namespace RuinaMCP.Game
                 yield return show.Current;
             }
             done(ToggleBook(instanceId));
-            yield return UiAnimation.PauseMs;
+            yield return ClickHoldMs;
         }
 
         /// <summary>
@@ -311,7 +353,7 @@ namespace RuinaMCP.Game
             if (target.GetEquipedBookList(false).Exists(b => Library.KeyPageId(b) == donorInstanceId))
             {
                 done(TogglePassive(donorInstanceId, passiveId));
-                yield return UiAnimation.PauseMs;
+                yield return ClickHoldMs;
                 yield break;
             }
             BookModel book = (Candidates(popup.rightBookListPanel) ?? new List<BookModel>()).Find(b => Library.KeyPageId(b) == donorInstanceId)
@@ -355,7 +397,7 @@ namespace RuinaMCP.Game
             {
                 throw new ToolException("The game refused to add the key page as a donor. Nothing changed.");
             }
-            yield return UiAnimation.PauseMs;
+            yield return ClickHoldMs;
             JsonObject r;
             try
             {
@@ -371,8 +413,14 @@ namespace RuinaMCP.Game
             }
             r["donor_added"] = book.GetName();
             done(r);
-            yield return UiAnimation.PauseMs;
+            yield return ClickHoldMs;
         }
+
+        /// <summary>
+        /// The hold after each click in the window (a book added or taken back as a donor, a passive picked), so a
+        /// watcher sees what changed. Longer than UiAnimation.PauseMs: at that the changes went by too fast.
+        /// </summary>
+        private const int ClickHoldMs = 250;
 
         /// <summary>The window's limit on donor books (UIPassiveSuccessionPopup.EquipBook refuses a fifth).</summary>
         private const int MaxDonors = 4;
@@ -405,9 +453,36 @@ namespace RuinaMCP.Game
         }
 
         /// <summary>A book in the right-hand list (UIPassiveSuccessionBookSlot.OnPointerClick): adds it as a donor, or removes it.</summary>
+        /// <summary>
+        /// Ends a donor book's add animation that hasn't finished yet, as it ends by itself: a book added as a donor
+        /// (UIPassiveSuccessionCenterPanel.StartEquipedAnimation) turns its slot's Animator on, and the clip turns it
+        /// off when it ends. Every click in the window redraws the donor list (SetBooksData), which hides and shows
+        /// each slot; an Animator still on restarts its clip when its slot shows again. A player waits long enough
+        /// for the clip to end, but the tools click faster, so the last book added replayed its add animation on
+        /// every passive toggled after it. This does what StartEquipedAnimation does to the other slots
+        /// (SetOffNormalSlotInAnim).
+        /// </summary>
+        private static void SettleBookAnimations(UIPassiveSuccessionPopup popup)
+        {
+            List<UIPassiveSuccessionCenterEquipBookSlot> slots = Traverse.Create(popup.centerBookListPanel)
+                .Field("equipBookSlotList").GetValue<List<UIPassiveSuccessionCenterEquipBookSlot>>();
+            if (slots == null)
+            {
+                return;
+            }
+            foreach (UIPassiveSuccessionCenterEquipBookSlot s in slots)
+            {
+                if (s != null && s.anim != null && s.anim.enabled)
+                {
+                    s.SetOffNormalSlotInAnim();
+                }
+            }
+        }
+
         public static JsonObject ToggleBook(int instanceId)
         {
             UIPassiveSuccessionPopup popup = RequireWindow();
+            SettleBookAnimations(popup);
             BookModel target = popup.CurrentBookModel;
             BookModel book = (Candidates(popup.rightBookListPanel) ?? new List<BookModel>()).Find(b => Library.KeyPageId(b) == instanceId)
                 ?? throw new ToolException("The window's book list shows no key page with instance_id " + instanceId + ". See get_passive_attribution.");
@@ -462,6 +537,7 @@ namespace RuinaMCP.Game
             {
                 throw new ToolException("The key page has no empty attribution slot. Free one with attribution_remove_passive.");
             }
+            SettleBookAnimations(popup);
             slot.OnPointerClick(null);
             target.CanSuccessionPassive(slot.Passivemodel, out GivePassiveState after);
             if (!wasUsing && after != GivePassiveState.Using)
@@ -476,10 +552,34 @@ namespace RuinaMCP.Game
             };
         }
 
-        /// <summary>An attributed passive in the key page's own list (UIPassiveSuccessionSlot.OnPointerClick): takes it back.</summary>
-        public static JsonObject RemovePassive(int slotNumber)
+        /// <summary>
+        /// attribution_remove_passive as steps for MainThread.Poll: the slot is hovered (UIPassiveSuccessionSlot
+        /// shows its release mark) for SlotHoverMs, then clicked, then ClickHoldMs to show the emptied slot.
+        /// </summary>
+        public static Func<Step<JsonObject>> RemovePassiveSteps(int slotNumber)
         {
-            UIPassiveSuccessionPopup popup = RequireWindow();
+            return UiAnimation.Steps(done => RemovePassiveRun(slotNumber, done));
+        }
+
+        /// <summary>Hovering an attributed passive's slot, with its release mark showing, before the click.</summary>
+        private const int SlotHoverMs = 100;
+
+        private static IEnumerator<int> RemovePassiveRun(int slotNumber, Action<JsonObject> done)
+        {
+            UIPassiveSuccessionSlot slot = RequireRemovableSlot(RequireWindow(), slotNumber);
+            slot.OnPointerEnter(null);
+            yield return SlotHoverMs;
+            JsonObject r = RemovePassive(slotNumber);
+            if (slot != null)
+            {
+                slot.OnPointerExit(null);
+            }
+            done(r);
+            yield return ClickHoldMs;
+        }
+
+        private static UIPassiveSuccessionSlot RequireRemovableSlot(UIPassiveSuccessionPopup popup, int slotNumber)
+        {
             List<UIPassiveSuccessionSlot> slots = TargetSlots(popup).slotlist;
             UIPassiveSuccessionSlot slot = slotNumber >= 1 && slotNumber <= slots.Count ? slots[slotNumber - 1] : null;
             if (slot == null || !slot.gameObject.activeSelf || slot.isEmpty || slot.passivemodel == null)
@@ -490,6 +590,15 @@ namespace RuinaMCP.Game
             {
                 throw new ToolException("Slot " + slotNumber + " holds no attributed passive to remove.");
             }
+            return slot;
+        }
+
+        /// <summary>An attributed passive in the key page's own list (UIPassiveSuccessionSlot.OnPointerClick): takes it back.</summary>
+        public static JsonObject RemovePassive(int slotNumber)
+        {
+            UIPassiveSuccessionPopup popup = RequireWindow();
+            UIPassiveSuccessionSlot slot = RequireRemovableSlot(popup, slotNumber);
+            SettleBookAnimations(popup);
             string name = StateReader.Clean(Info(slot.passivemodel.reservedData.currentpassive).name);
             slot.OnPointerClick(null);
             return new JsonObject { { "ok", true }, { "removed", name }, { "cost", popup.CurrentBookModel.GetCurrentPassiveCost(false) + "/" + popup.CurrentBookModel.GetMaxPassiveCost() } };
